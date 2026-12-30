@@ -164,7 +164,7 @@ isqrt(n)                -> int           # floor(sqrt(n)) for int n >= 0, exact
 - **Temperature is affine:** `kelvin = (x + offset) × factor`. For °F the factor is 5/9 and the
   offset 459.67. Only temperature may have an offset.
 - **File I/O and JSON decoding stay in the host** (the boundary table). The host passes the
-  *parsed* table to `units.load`, because `json` is undefined inside NovaLang modules.
+  *parsed* table to `units.load`. JSON decoding stays with file I/O on the host.
 - **Cost:** the first load validates 84 units in 22 ms, and `load` memoizes the result. A
   memoized press is about 1.5 ms, including the bridge copying the dict.
 

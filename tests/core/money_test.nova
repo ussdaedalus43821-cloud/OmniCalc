@@ -73,11 +73,13 @@ t.check("multiply_rate_exact keeps a negative sign", money.multiply_rate_exact(m
 t.check("check_same_unit accepts a matching pair", money.check_same_unit(usd, one_cent), true)
 def same_unit_mismatch() { money.check_same_unit(usd, eur) }
 t.check_throws("check_same_unit rejects a mismatch", same_unit_mismatch, "same currency and scale")
-def make_nan() { money.make(json.loads("NaN"), 2, "USD") }
+let inf = num("100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0")
+let nan = inf - inf
+def make_nan() { money.make(nan, 2, "USD") }
 t.check_throws("NaN minor is rejected", make_nan, "whole number")
-def make_inf() { money.make(json.loads("1e999"), 2, "USD") }
+def make_inf() { money.make(inf, 2, "USD") }
 t.check_throws("infinite minor is rejected", make_inf, "whole number")
-def multiply_nan() { money.multiply_int(usd, json.loads("NaN")) }
+def multiply_nan() { money.multiply_int(usd, nan) }
 t.check_throws("multiply_int rejects NaN", multiply_nan, "whole number")
 
 # ---- added in M2: the unchecked rounding core ----

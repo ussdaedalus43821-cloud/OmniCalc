@@ -19,7 +19,7 @@
 # by B * num gives an equation in integers only:
 #     pv * A * num  +  pmt * (A - B) * D  +  fv * B * num  =  0
 # pow() on ints is exact (Python's int ** int, builtin_pow,
-# Nova_Lang/novalang.py:2028-2032 at v2.0.1),
+# Nova_Lang/novalang.py:2271-2285 at v2.3.0),
 # so fv, pv and pmt are computed exactly and rounded half-up once, at the
 # end (money.round_half_up).
 #
@@ -100,10 +100,36 @@ def sign(x) {
 }
 
 # ---- integer cores: minor units in, exact or rounded minor units out ----
+# Exact integer powers when they fit NovaLang's 4,000-digit cap; otherwise
+# the textbook float closed form, rounded half-up once. The float path is
+# only for rates whose denominator has grown past the cap (a solved rate
+# after bisection, or a long biweekly term).
+
+def round_half_up_float(value) {
+    if value >= 0 {
+        return floor(value + 0.5)
+    }
+    return 0 - floor((0 - value) + 0.5)
+}
+
+def growth(rate, n) {
+    let r = rate.num / (rate.den * MICRO)
+    return pow(1 + r, n)
+}
+
+def exact_powers(rate, n) {
+    let d = rate.den * MICRO
+    return numbers.pow_fits(d, n) and numbers.pow_fits(d + rate.num, n)
+}
 
 def fv_minor(pv, pmt, n, rate) {
     if rate.num == 0 {
         return 0 - (pv + pmt * n)
+    }
+    if not exact_powers(rate, n) {
+        let g = growth(rate, n)
+        let r = rate.num / (rate.den * MICRO)
+        return round_half_up_float(0 - (pv * g + pmt * (g - 1) / r))
     }
     let d = rate.den * MICRO
     let a = pow(d + rate.num, n)
@@ -115,6 +141,11 @@ def pv_minor(fv, pmt, n, rate) {
     if rate.num == 0 {
         return 0 - (fv + pmt * n)
     }
+    if not exact_powers(rate, n) {
+        let g = growth(rate, n)
+        let r = rate.num / (rate.den * MICRO)
+        return round_half_up_float(0 - (fv + pmt * (g - 1) / r) / g)
+    }
     let d = rate.den * MICRO
     let a = pow(d + rate.num, n)
     let b = pow(d, n)
@@ -125,6 +156,13 @@ def pv_minor(fv, pmt, n, rate) {
 def pmt_fraction(pv, fv, n, rate) {
     if rate.num == 0 {
         return [0 - (pv + fv), n]
+    }
+    if not exact_powers(rate, n) {
+        let g = growth(rate, n)
+        let r = rate.num / (rate.den * MICRO)
+        let exact = 0 - (pv * g + fv) * r / (g - 1)
+        let scale = 1000000000
+        return [round_half_up_float(exact * scale), scale]
     }
     let d = rate.den * MICRO
     let a = pow(d + rate.num, n)
@@ -141,12 +179,19 @@ def pmt_minor(pv, fv, n, rate) {
 }
 
 # Sign of the residual pv*(1+r)^n + pmt*((1+r)^n - 1)/r + fv, evaluated
-# exactly at r = k / (q * MICRO).
+# exactly at r = k / (q * MICRO). When the integer powers would pass the
+# 4,000-digit cap, the same residual is evaluated in floats: only the sign
+# is needed for bisection.
 def residual_sign(pv, fv, pmt, n, k, q) {
     if k == 0 {
         return sign(pv + pmt * n + fv)
     }
     let d = q * MICRO
+    if not (numbers.pow_fits(d, n) and numbers.pow_fits(d + k, n)) {
+        let r = k / d
+        let g = pow(1 + r, n)
+        return sign(pv * g + pmt * (g - 1) / r + fv)
+    }
     let a = pow(d + k, n)
     let b = pow(d, n)
     return sign(pv * a * k + pmt * (a - b) * d + fv * b * k) * sign(k)

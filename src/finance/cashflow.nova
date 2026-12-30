@@ -180,7 +180,38 @@ def npv_numerator(shape, numerator, den) {
     return acc.n
 }
 
+# True when the exact integer NPV powers stay inside the 4,000-digit cap.
+def exact_npv_fits(shape, numerator, den) {
+    let d = den * MICRO
+    let g = d + numerator
+    return numbers.pow_fits(d, shape.last) and numbers.pow_fits(g, shape.last)
+}
+
+# NPV in minor units, as a float, by Horner's method. Used when the exact
+# integer powers would pass the 4,000-digit cap.
+def npv_float(shape, numerator, den) {
+    if numerator == 0 {
+        let total = 0
+        for c in shape.coeffs {
+            total = total + c
+        }
+        return total
+    }
+    let r = numerator / (den * MICRO)
+    let x = 1 / (1 + r)
+    let acc = 0.0
+    let j = shape.last
+    while j >= 0 {
+        acc = acc * x + shape.coeffs[j]
+        j = j - 1
+    }
+    return acc
+}
+
 def residual_sign(shape, numerator, den) {
+    if not exact_npv_fits(shape, numerator, den) {
+        return sign(npv_float(shape, numerator, den))
+    }
     return sign(npv_numerator(shape, numerator, den))
 }
 
@@ -195,6 +226,13 @@ def reduced(numerator, denominator) {
 
 # NPV at r = numerator / (den * MICRO), rounded half-up to a minor unit.
 def npv_minor(shape, numerator, den) {
+    if not exact_npv_fits(shape, numerator, den) {
+        let value = npv_float(shape, numerator, den)
+        if value >= 0 {
+            return floor(value + 0.5)
+        }
+        return 0 - floor((0 - value) + 0.5)
+    }
     let g = den * MICRO + numerator
     return money.round_half_up(npv_numerator(shape, numerator, den), pow(g, shape.last))
 }
@@ -381,8 +419,7 @@ def gcd(a, b) {
 export def npv(rate, flows) {
     require_rate(rate)
     let shape = normalize(flows)
-    let g = rate.den * MICRO + rate.num
-    let minor = money.round_half_up(npv_numerator(shape, rate.num, rate.den), pow(g, shape.last))
+    let minor = npv_minor(shape, rate.num, rate.den)
     return money.make(minor, shape.unit.scale, shape.unit.currency)
 }
 

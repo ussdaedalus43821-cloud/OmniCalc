@@ -8,14 +8,15 @@
 # host passes text as typed ("72.5", "-40", even "3*12") and does no maths.
 #
 # File I/O and JSON decoding stay in the caller (the host, or a top-level
-# script): `json` - like PI and E - is undefined inside an imported NovaLang
-# module (verified, M8), so load() takes the PARSED table. load() memoizes the
+# script). `json` is defined inside imported modules since NovaLang 2.2.0;
+# load() still takes the PARSED table so decoding stays with file I/O on
+# the host side of the boundary. load() memoizes the
 # last table it validated (dict equality is one native comparison), so a
 # Calculate press does not re-validate 84 units.
 
 import "./scientific.nova" as sci
 
-let NUMBER_SHAPE = "^[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?\\Z"
+let NUMBER_SHAPE = "^[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$"
 let DISPLAY_DIGITS = 12
 let cache = {data: {}, table: {}}
 
@@ -33,7 +34,8 @@ def parse_factor(text, what) {
         fail(what + " \"" + text + "\" is not a number")
     }
     for part in parts {
-        if not regex(NUMBER_SHAPE, part) {
+        # $ matches just before a final line feed; the old \Z did not.
+        if (len(part) > 0 and part[len(part) - 1] == "\n") or not regex(NUMBER_SHAPE, part) {
             fail(what + " \"" + text + "\" is not a number")
         }
     }

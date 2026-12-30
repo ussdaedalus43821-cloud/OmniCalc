@@ -152,7 +152,7 @@ SCREENS = [
 ]
 def load_units_table():
     """The parsed src/math/units.json. File I/O and decoding are the host's job
-    (and `json` is undefined inside NovaLang modules); the table's semantics -
+    (JSON decoding stays on the host side of the boundary); the table's semantics -
     validation, factors, conversions - are all NovaLang's (src/math/units.nova)."""
     with open(os.path.join(REPO_ROOT, "src", "math", "units.json"), encoding="utf-8") as handle:
         return json.load(handle)

@@ -1,8 +1,7 @@
 # module: units
 # expect: 53
 #
-# (json is only available at top level, so this file parses the table and
-# passes the data to units.load - as the host does.)
+# (this file parses the table and passes the data to units.load - as the host does.)
 #
 # Every case in tests/math/vectors/units.json (tests/math/gen_math_vectors.py,
 # which re-derives each factor from its definition instead of reading

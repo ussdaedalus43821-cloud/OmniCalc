@@ -9,7 +9,7 @@
 #
 # Conversions use Howard Hinnant's days_from_civil / civil_from_days
 # algorithms, which need floor division - exactly what NovaLang's `//`
-# does (binary_operation, Nova_Lang/novalang.py:2970-2973 at v2.0.1,
+# does (numeric_operation, Nova_Lang/novalang.py:4210-4213 at v2.3.0,
 # "rounds towards negative infinity").
 
 import "./numbers.nova" as numbers
