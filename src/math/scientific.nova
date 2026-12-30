@@ -15,9 +15,10 @@
 #   tokenizer reads them); str(float) is unusable for display (display() is
 #   an exact routine of its own).
 
-# PI and E are NovaLang globals of the top-level script only: inside an
-# imported module they are undefined (verified, M8). These literals are the
-# same doubles (3.141592653589793 == PI and 2.718281828459045 == E).
+# PI and E are NovaLang globals. Since 2.2.0 they exist inside imported
+# modules too; these literals are the same doubles
+# (3.141592653589793 == PI and 2.718281828459045 == E) and stay so this
+# module does not depend on that.
 let MATH_PI = 3.141592653589793
 let MATH_E = 2.718281828459045
 

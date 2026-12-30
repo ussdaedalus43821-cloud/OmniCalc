@@ -9,8 +9,7 @@
 #               skipped); the table shows the value in every unit of its
 #               category
 #   units_data  the parsed src/math/units.json - the host reads and decodes the
-#               file (file I/O is the host's, and `json` is undefined inside
-#               NovaLang modules); units.load memoizes it
+#               file (file I/O is the host's); units.load memoizes it
 # Each section reports its own error as text instead of throwing, so a typo
 # in the expression does not hide a valid conversion.
 

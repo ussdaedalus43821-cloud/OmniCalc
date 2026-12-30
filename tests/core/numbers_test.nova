@@ -2,14 +2,16 @@
 # expect: 15
 #
 # src/core/numbers.nova, including the NaN/Inf guard. NaN and inf are real
-# inputs: num() of a long decimal string returns inf, and json.loads("NaN")
-# returns nan. Unguarded, floor() on either crashes the interpreter.
+# inputs: num() of a long decimal string returns inf, and inf - inf is nan.
+# json.loads("NaN") is a TypeError since NovaLang 2.2.0. floor() of NaN or
+# inf is a catchable TypeError since 2.1.0; the guard still rejects them
+# first so require_whole keeps OmniCalc's own error text.
 
 import "../../tools/check.nova" as t
 import "../../src/core/numbers.nova" as numbers
 
-let nan = json.loads("NaN")
-let inf = json.loads("1e999")
+let inf = num("100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0")
+let nan = inf - inf
 let minus_inf = 0 - inf
 
 t.check("an int is finite", numbers.is_finite(7), true)

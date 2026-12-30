@@ -118,7 +118,10 @@ t.check("periods: 120.00005 is inside the slack", tvm.whole_periods(120.00005), 
 t.check("periods: 120.0002 is outside the slack", tvm.whole_periods(120.0002), 121)
 t.check("periods: 119.9999 rounds up", tvm.whole_periods(119.9999), 120)
 t.check("periods: never below 1", tvm.whole_periods(0.00001), 1)
-def periods_nan() { tvm.whole_periods(json.loads("NaN")) }
+def periods_nan() {
+    let inf = num("100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0")
+    tvm.whole_periods(inf - inf)
+}
 t.check_throws("periods: NaN is rejected", periods_nan, "positive finite")
 
 # -100.00 now, +230.00 after one period, -132.00 after two: the residual

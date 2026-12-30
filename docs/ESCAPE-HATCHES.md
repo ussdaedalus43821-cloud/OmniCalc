@@ -256,14 +256,14 @@ rediscovers them.
   This matches Python's `Decimal(float)` digit for digit.
 - **Precision ceiling:** transcendentals are binary doubles (about 15–17 significant digits),
   which is why the display uses 12.
-- **`PI` and `E` don't exist inside imported modules** (found while implementing). They're
-  globals of the top-level script only. A module function can call built-ins like `sqrt`, but
-  `PI` is "undefined name". `scientific.nova` defines `MATH_PI = 3.141592653589793` and
-  `MATH_E = 2.718281828459045`, verified bit-identical to the built-ins.
-- **`json` doesn't exist inside imported modules either**, the same as `PI` and `E` (found
-  while implementing `units.nova`). So `units.load` takes the *parsed* table, and the host (or a
-  top-level script) does `json.load`/`json.loads`. Decoding sits with file I/O on the host side of
-  the boundary.
+- **`PI` and `E` used to be undefined inside imported modules** (found while implementing M8).
+  Since NovaLang 2.2.0 they are defined there too. `scientific.nova` still uses
+  `MATH_PI = 3.141592653589793` and `MATH_E = 2.718281828459045`, verified bit-identical to
+  the built-ins.
+- **`json` used to be undefined inside imported modules either**, the same as `PI` and `E`.
+  Since 2.2.0 it is defined there too. `units.load` still takes the *parsed* table, and the
+  host (or a top-level script) does `json.load`/`json.loads`. Decoding sits with file I/O on
+  the host side of the boundary.
 - **Units cost:** the first load validates 84 units in 22 ms and is memoized; a press is about
   1.5 ms. The **Math tab** takes 12.5 ms median through the bridge, and 23.9 ms in the GUI
   including drawing.

@@ -6,8 +6,8 @@ v1 is a **Python-hosted desktop app with a Tkinter UI**. Web/mobile are out of s
 The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31").
 
 ## NovaLang rules
-- NovaLang version: **v2.0.1**, pinned as a git submodule at `vendor/Nova_Lang` (commit `2350a07`).
-  At startup the host asserts that the interpreter version is `"2.0.1"` (`novalang.py:91`).
+- NovaLang version: **v2.3.0**, pinned as a git submodule at `vendor/Nova_Lang` (commit `7190bde`).
+  At startup the host asserts that the interpreter version is `"2.3.0"` (`novalang.py:110`).
   Never patch the submodule; report upstream issues instead.
 - Runtime: `novalang.py` on CPython 3.7+. Since 2.0.0 it compiles every program to bytecode and
   runs it on a VM (`Nova_Lang/README.md` "Architecture"). The 1.1.0 tree-walking interpreter still
@@ -25,36 +25,42 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31").
   Nightly CI only: `python3 tools/run_tests.py --bootstrap` (about 50x slower; the dates test
   takes about 50 s).
 - Toolchain: since 2.0.0 `novalang.py` has `--format` (formatter), `--check` (linter),
-  `--typecheck`, `--dis` (bytecode), `--tree-walk` and `--bootstrap` (`novalang.py:6402-6433`,
+  `--typecheck`, `--dis` (bytecode), `--tree-walk` and `--bootstrap` (`novalang.py:10705-10719`,
   `README.md` "Toolchain: formatter & linter"). OmniCalc has not adopted the formatter or linter
   yet; until it does, follow `Nova_Lang/CONTRIBUTING.md` "Style" by hand.
 - Do NOT invent NovaLang syntax or stdlib. Cite docs/examples. Known gaps and traps (each one
-  re-verified on v2.0.0 on both engines; none changed, and 2.0.1 changed no behavior):
+  re-verified on v2.3.0 on both engines):
   - There is no `**` operator (use `pow()`), no bitwise ops, and no `null` literal.
   - `round()` is float half-even; never use it for money.
-  - `/` returns a float when the division is inexact (`binary_operation`, `novalang.py:2962-2969`).
-    Integer code uses only `+ - * // %`; `//` floors (`novalang.py:2970-2973`).
+  - `/` returns a float when the division is inexact (`numeric_operation`, `novalang.py:4202-4209`).
+    A whole quotient is now an exact integer even past 2^53 (`9007199254740993 / 1`). Integer
+    code still uses only `+ - * // %`; `//` floors (`novalang.py:4210-4213`).
+  - Integers have at most **4,000 digits** (since 2.2.0). `pow()` of a 360-period compounding
+    factor at a fine bisection denominator exceeds that. `src/finance/tvm.nova` and
+    `src/finance/cashflow.nova` stay on the exact integer path when `numbers.pow_fits` says the
+    powers fit, and fall back to floats when they do not.
   - `type()` reports `"number"` for both ints and floats. Floats can be NaN or inf (`num()` of a
-    long decimal string returns `inf`, and `json.loads("NaN")` returns `nan`), and `floor()` on
-    either **crashes the interpreter** with a raw Python error. All whole-number checks go
-    through `src/core/numbers.nova` (`is_finite`, `is_whole`, `require_whole`), which rejects
-    non-finite values before calling `floor()`.
+    long decimal string returns `inf`; `inf - inf` is `nan`). `json.loads("NaN")` is a
+    `TypeError` since 2.2.0. `floor()` of NaN or inf is a catchable `TypeError` since 2.1.0.
+    All whole-number checks still go through `src/core/numbers.nova` (`is_finite`, `is_whole`,
+    `require_whole`), which rejects non-finite values before calling `floor()`.
   - Built-in names (`min`, `max`, `sum`, `num`, `values`, `keys`, `copy`, `remove`, `set`,
     `get`, ...) and keywords (`to`, `step`, `in`, `with`, `as`, `delete`) can't be used as
     variable, parameter or function names.
   - There is no hoisting at top level: a function must be defined before top-level code calls
     it. Calls from inside function bodies can go to functions defined later.
-  - **`PI`, `E` and `json` are undefined inside imported modules**; only the top-level script
-    has them.
-    - For `PI` and `E`, use the literals `3.141592653589793` and `2.718281828459045`, which are
-      bit-identical.
-    - For `json`, decode in the host or in a top-level script and pass the parsed data in, as
-      `units.load(data)` does.
+  - **`PI`, `E` and `json` are defined inside imported modules since 2.2.0** (they used to be
+    top-level only). OmniCalc still uses the literals `3.141592653589793` and
+    `2.718281828459045` (bit-identical) and still decodes JSON in the host, as `units.load(data)`
+    does.
   - **`log` is the stderr logger, not a logarithm,** and there's no `exp`, `asin`, `acos` or
     `atan`. See `src/math/scientific.nova` for NovaLang versions.
-  - **`for i = a to b` is INCLUSIVE of `b`** (verified; `Nova_Lang/README.md` wrongly says
-    "counts 0..9" for `0 to 10`). `range(n)` is exclusive. To visit `n` items, write
+  - **`for i = a to b` is INCLUSIVE of `b`**. `Nova_Lang/README.md` now says so too
+    ("counts 0..10"). `range(n)` is exclusive. To visit `n` items, write
     `for i = 0 to n - 1` or `for i = 1 to n`.
+  - **`regex()` uses NovaLang's own dialect since 2.3.0**, not Python `re`. `\Z` is an unknown
+    escape; `$` is the end anchor and also matches just before a final line feed. Parse paths
+    `trim` first, then use `$`.
 - If NovaLang cannot express a platform feature, isolate that feature behind a thin adapter and document it.
 - Prefer NovaLang for domain logic: math, finance, validation, and numeric formatting decisions
   (scale, rounding). The host turns the result into display strings.
@@ -188,6 +194,8 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31").
   12)`). `n` is a whole number of periods.
 - **Residuals are never evaluated in rounded minor units.** Rounding would make them
   step functions of the rate. Solvers use exact rational arithmetic instead:
+  When those integers would exceed NovaLang's 4,000-digit cap, the same residual
+  is evaluated in floats for the sign (and for the one-minor-unit verification).
   - `multiply_rate_exact` for single-period products;
   - integer compounding factors `A = (D + num)^n`, `B = D^n`, where `pow()` on ints is exact;
   - floats only where exact rationals are impractical, i.e. the logarithms in `n`.
@@ -472,10 +480,10 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31").
   - `n` ≠ `expect`.
   Finding no test files at all is also a failure. Nothing is skipped.
 - The runner first calls `src/host/nova_runtime.assert_pinned()`. It checks that the
-  interpreter reports `__version__ == "2.0.1"` and that the submodule HEAD is `2350a07...`.
+  interpreter reports `__version__ == "2.3.0"` and that the submodule HEAD is `7190bde...`.
 - **Engine parity:** `python3 tools/run_tests.py --tree-walk` runs every test on the
   tree-walker instead of the VM. Both must pass with identical output; it was run for the
-  2.0.0 upgrade.
+  2.0.0 and 2.3.0 upgrades.
 - Tests run on every change. `--bootstrap` is a separate nightly CI job, not a gate.
 - All core finance math must have deterministic golden tests with known values (`tests/finance`).
 
@@ -626,6 +634,16 @@ Scientific, units, TVM, amortization, compound interest, amortization CSV export
   behavior changed: 740 checks and 18 host tests pass on both engines, every test file
   byte-identical. The calibration workload is about 23% faster, so relative values rose
   (refinance 0.309 → 0.353 here); the perf baseline was refreshed from CI with the new pin.
+- **NovaLang 2.3.0 upgrade.** ✅ The pin moves from v2.0.1 (`2350a07`, which no longer exists
+  upstream) to v2.3.0 (`7190bde`). CI had been failing at checkout (`not our ref`) since
+  2026-11-13. Breaking changes that touched OmniCalc: `regex()` lost `\Z`; integers cap at
+  4,000 digits, which 360-period exact compounding exceeds during fine bisection; `json.loads`
+  rejects NaN and infinity. OmniCalc now uses `$` after `trim`, falls back to float residuals
+  when integer powers would pass the cap, and builds NaN/inf in tests from `num()` of a long
+  decimal. 740 checks and 18 host tests pass on the VM; the same 740 pass on the tree-walker
+  with byte-identical output. Host tests on the VM pass; the tree-walker host path is slower
+  than the 100 ms UI budget, which is the VM path. The perf baseline must be refreshed from CI
+  after this merges.
 - **Later — compound interest** (`investments`).
 - **Later — Scientific + units** (`core/math`).
 - **Later — the full Tkinter host:** screens with formula/assumptions, CSV export, a terminal debug
@@ -644,8 +662,8 @@ Scientific, units, TVM, amortization, compound interest, amortization CSV export
     every relative value. 2.0.0 sped the screens up but not the calibration
     (`acc["total"] = ...` had no VM fast path), so relative values fell and the gate went
     blind. 2.0.1 added that fast path, the calibration got 23% faster, and relative values rose
-    by up to 14%, close to a false alarm. Each time, the baseline was refreshed from CI
-    (`update_baseline: true`) after the upgrade merged.
+    by up to 14%, close to a false alarm. 2.3.0 moves them again. Each time, the baseline was
+    refreshed from CI (`update_baseline: true`) after the upgrade merged.
   - The relative values carry across machines: CI 0.360 / 0.140 / 0.533 / 0.123 vs this container
     0.37 / 0.15 / 0.57 / 0.13, with raw speeds 1.5× apart. The perf job also
     runs on push, but only reports there (`continue-on-error`). To re-baseline, run the workflow

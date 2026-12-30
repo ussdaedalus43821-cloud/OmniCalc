@@ -77,7 +77,7 @@ export def shares(text, what) {
 # ~150 interpreter steps (M7: a 24-lot portfolio parses 24 dates).
 export def date(text, what) {
     let body = trim(text)
-    if not regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}\\Z", body) {
+    if not regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$", body) {
         throw("parse: " + what + " \"" + text + "\" must be a date like 2024-03-15")
     }
     let parts = split(body, "-")

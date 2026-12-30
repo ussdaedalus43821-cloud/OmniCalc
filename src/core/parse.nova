@@ -10,11 +10,13 @@
 # every group after the first has exactly three digits ("1,234,567.89").
 # Anything else - "1,5", "1.2.3", "12a", "" - throws, naming the field.
 
-# One regex() call (Nova_Lang/novalang.py builtin_regex: re.search) instead of
-# a per-character loop - parsing is on every screen's path (M7: 24 rows took
-# ~25 ms). \Z, not $: $ would also accept a trailing newline.
+# One regex() call instead of a per-character loop - parsing is on every
+# screen's path (M7: 24 rows took ~25 ms). NovaLang 2.3.0's regex dialect
+# has no \Z (unknown escape); $ is the end anchor. Callers trim first, so a
+# trailing newline never reaches this check. $ itself would also match just
+# before a final line feed (docs/spec/09-library.md [lib.regex]).
 def all_digits(text) {
-    return regex("^[0-9]*\\Z", text)
+    return regex("^[0-9]*$", text)
 }
 
 def reject(what, text, why) {
