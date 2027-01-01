@@ -38,6 +38,10 @@ def random_inputs(rng, screen):
         return [money(rng, 1, 5000000), str(rng.randint(0, 300000) / 10000), str(rng.randint(1, 100))]
     if screen == "sales_tax":
         return [money(rng, 0, 100000000), str(rng.randint(0, 150000) / 10000)]
+    if screen == "math":
+        functions = ["sin", "cos", "ln", "exp", "sqrt", "atan"]
+        expression = "{}({}) {} {}".format(rng.choice(functions), rng.randint(1, 50) / 7, rng.choice(["+", "*", "/"]), rng.randint(1, 9))
+        return [expression, rng.choice(["rad", "deg"]), str(rng.randint(-400, 400)), "degF", rng.choice(["degC", "K"]), app.load_units_table()]
     if screen == "investments":
         rows = []
         prices = {}

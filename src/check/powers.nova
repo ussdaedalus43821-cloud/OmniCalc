@@ -75,6 +75,13 @@ def negligible(small, big) {
 }
 
 export def add(a, b, digits) {
+    # adding an exact zero changes nothing (and a zero is never "big")
+    if a.lo == 0 and a.hi == 0 {
+        return norm(b, digits)
+    }
+    if b.lo == 0 and b.hi == 0 {
+        return norm(a, digits)
+    }
     if negligible(a, b) {
         return norm({lo: b.lo - 1, hi: b.hi + 1, e: b.e}, digits)
     }
@@ -162,9 +169,13 @@ export def root(p, q, n, digits) {
     }
     let guess = pow(p / q, 1 / n)
     let scale = 17
-    let t = norm({lo: floor(guess * pow(10, scale)), hi: floor(guess * pow(10, scale)), e: 0 - scale}, digits + 8)
+    # the guess's 17 digits, written out to all the digits wanted, so each
+    # Newton step can refine the digits beyond the float's
+    let start = floor(guess * pow(10, scale)) * pow(10, digits + 8)
+    let t = norm({lo: start, hi: start, e: 0 - scale - digits - 8}, digits + 8)
     let good = 15
-    while good < digits + 6 {
+    # one more step than the count says, for the digits each step loses
+    while good < 2 * (digits + 12) {
         # t - (t^n - x) / (n t^(n-1)), at the point t
         let below = power(t, n - 1, digits + 10)
         let top = sub(mul(below, t, digits + 10), x, digits + 10)
@@ -173,11 +184,13 @@ export def root(p, q, n, digits) {
         good = 2 * good
     }
     let widen = {k: 2}
-    for attempt = 1 to 3 {
+    for attempt = 1 to 4 {
         let unit = pow(10, widen.k)
         let t_lo = {lo: t.lo - unit, hi: t.lo - unit, e: t.e}
         let t_hi = {lo: t.lo + unit, hi: t.lo + unit, e: t.e}
-        if sign(sub(power(t_lo, n, digits + 6), x, digits + 6)) < 0 and sign(sub(power(t_hi, n, digits + 6), x, digits + 6)) > 0 {
+        # a big n multiplies the powers' rounding: keep digits for it
+        let room = digits + 8 + digit_count(n)
+        if sign(sub(power(t_lo, n, room), x, room)) < 0 and sign(sub(power(t_hi, n, room), x, room)) > 0 {
             return norm({lo: t_lo.lo, hi: t_hi.lo, e: t.e}, digits)
         }
         widen["k"] = widen.k + 3

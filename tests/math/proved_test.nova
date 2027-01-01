@@ -1,0 +1,44 @@
+# module: proved
+# expect: 12
+#
+# The Math screen's proved calculator (src/math/proved.nova): every shown
+# digit of an irrational answer certified, against a 60-digit reference
+# (mpmath), the notes for what 640 places can't decide, and the work.
+
+import "../../tools/check.nova" as t
+import "../../src/math/proved.nova" as pr
+
+def shown(text) {
+    return pr.evaluate(text, {angle: "rad"}).display
+}
+
+let cases = [["sin(1)", "0.841470984808"], ["cos(2)", "-0.416146836547"], ["tan(0.5)", "0.546302489844"], ["ln(2)", "0.69314718056"], ["exp(-3)", "0.0497870683679"], ["atan(3)", "1.2490457724"], ["asin(0.3)", "0.304692654015"], ["sqrt(3)", "1.73205080757"], ["2^pi", "8.82497782708"], ["log10(7)", "0.845098040014"], ["sinh(2)", "3.62686040785"], ["sin(10^20)", "-0.645251285266"], ["exp(-1000)", "5.07595889755e-435"]]
+let right = 0
+for c in cases {
+    if shown(c[0]) == c[1] {
+        right = right + 1
+    }
+}
+t.check("13 irrational answers match a 60-digit reference to all 12 digits", right, 13)
+t.check("exact stays exact: 0.1 + 0.2, 1/3", [shown("0.1 + 0.2"), pr.evaluate("1/3", {angle: "rad"}).exact_text], ["0.3", "1/3"])
+t.check("degrees: sin(30) = 0.5, atan(1) = 45", [pr.evaluate("sin(30)", {angle: "deg"}).display, pr.evaluate("atan(1)", {angle: "deg"}).display], ["0.5", "45"])
+let zero = pr.evaluate("sin(pi)", {angle: "rad"})
+t.check("sin(pi): 0, with the note (Sean's choice)", [zero.display, zero.notes], ["0", ["zero to at least 640 decimal places"]])
+let whole = pr.evaluate("floor(ln(e^3))", {angle: "rad"})
+t.check("floor(ln(e^3)): 3, taken as exact with a note", [whole.display, len(whole.notes)], ["3", 1])
+t.check("e^(ln 2) - 2 is 0 to every digit worked", shown("e^(ln(2)) - 2"), "0")
+t.check("ln near 1 keeps its digits: ln(1.0000000000000000001)", shown("ln(1.0000000000000000001)"), "1e-19")
+t.check("exact special values: asin(1) = pi/2, log2(8) = 3", [shown("asin(1)"), shown("log2(8)")], ["1.57079632679", "3"])
+let work = pr.evaluate("sin(ln(2) * 3)", {angle: "rad"}).work
+t.check("the work, step by step", work, ["ln(2) = 0.69314718056", "0.69314718056 × 3 = 2.07944154168", "sin(2.07944154168) = 0.873405081775"])
+let refused = {message: ""}
+try {
+    pr.evaluate("tan(pi/2)", {angle: "rad"})
+} catch problem {
+    refused["message"] = str(problem)
+}
+t.check("tan(pi/2): an error, not a huge number", "cos is zero to at least 640" in refused.message, true)
+t.check("a proved answer says how many places it was worked to", pr.evaluate("sin(1)", {angle: "rad"}).places, 40)
+t.check("huge and tiny: exp(700), sqrt(1/10^50)", [shown("exp(700)"), shown("sqrt(1/10^50)")], ["1.01423205474e+304", "1e-25"])
+
+t.finish()

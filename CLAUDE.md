@@ -575,7 +575,21 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     can't give their digits; before, such a portfolio stopped the screen with an XIRR error).
   - XNPV is not shown on any screen; it is used only inside XIRR's root search, whose shown result
     is what the proof covers.
-  - Still to do: the Math screen (sin, ln, sqrt and other irrationals in any expression).
+  - **Math** (PR 24): the screen's calculator is now `src/math/proved.nova`: exact stays exact
+    (scientific.nova), and every irrational value is a range of whole numbers at a scale 10^p,
+    rounded outward with proved series tails, worked at 40, 80, 160, 320 and 640 places until
+    both ends show the same 12 significant digits. What 640 places can't decide is shown with a
+    note (Sean, 2027-01-01): 0 for "zero to at least 640 decimal places" (sin(pi)), a whole
+    number under floor/round/mod, an exact halfway digit. The screen shows **the work**: each
+    step with its proved value ("ln(2) = 0.69314718056", "sin(2.07944154168) = ...").
+  - Its self-check (`src/check/math_check.nova`): method 1 is what the screen shows (answer,
+    exact fraction, converted value, every conversion row); method 2 (`math_powers.nova`) works
+    the expression again with decimal intervals, BBP pi, exp by powers of two, ln by certified
+    square roots, sin/cos by triple angles, atan by Euler's series; method 3
+    (`math_series.nova`) with fixed-point ranges, Stormer's pi, series.nova's ln/exp, sin/cos by
+    halving and double angles, atan by a shifted series. Conversions: two exact orderings.
+  - A value to convert must be exact (72.5, 3/4, 3*12); sqrt(2) m is refused, as it would need a
+    float.
 
 ## Amortization rules (`src/finance/amortization.nova`)
 - **Magnitudes, not signed cash flows.** Principal, payment, extra and lump sums are positive

@@ -258,6 +258,7 @@ SCREENS.append({
     "summary": [
         ("result", "Result", "text"),
         ("exact", "Exact", "text"),
+        ("proof", "Proof", "text"),
         ("converted", "Converted", "text"),
     ],
 })
@@ -308,12 +309,15 @@ SELF_CHECK_FIELDS = {
     "investments": [("total_cost", "Cost basis", "money"), ("total_value", "Value", "money"),
                     ("total_gain", "Gain", "money"), ("total_gain_pct", "Gain %", "percent"),
                     ("returns", "Annualized returns", "percent_list"), ("portfolio", "Portfolio return", "percent")],
+    "math": [("result", "Result", "text"), ("exact", "Exact", "text"), ("converted", "Converted", "text")],
 }
 METHOD_DESCRIPTIONS = {1: "the calculator's formula", 2: "a step-by-step replay", 3: "a backward check"}
 # Screens whose methods 2 and 3 are proofs rather than a replay and a backward check.
 SCREEN_METHOD_DESCRIPTIONS = {
     "investments": {1: "the calculator's formula", 2: "a proof by whole-number powers and roots",
                     3: "a proof by logarithms and exponentials"},
+    "math": {1: "the calculator's proof", 2: "a second proof (powers and Euler's series)",
+             3: "a third proof (logarithm and halving series)"},
 }
 SELF_CHECK_LOG = os.path.join(os.path.expanduser("~"), ".omnicalc", "self-check.log")
 REPORT_URL = "https://github.com/ussdaedalus43821-cloud/OmniCalc/issues/new"

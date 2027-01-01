@@ -1,0 +1,42 @@
+# module: math_check
+# expect: 9
+#
+# The Math screen's self-check: the calculator's proved answer against two
+# more proofs with none of its code, each method broken in turn, a shown
+# answer or conversion changed, and conversions worked two exact ways.
+
+import "../../tools/check.nova" as t
+import "../../src/check/self_check.nova" as sc
+import "../../src/app/math_screen.nova" as screen
+
+let table_data = json.loads(read("src/math/units.json"))
+
+def typed(expression, angle, value, from_unit, to_unit) {
+    return [expression, angle, value, from_unit, to_unit, table_data]
+}
+def run(inputs, faults) {
+    let result = screen.calculate(inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5])
+    return sc.verify("math", inputs, result, faults)
+}
+
+let answers = []
+for e in ["sin(1)", "ln(2) * atan(3)", "2^pi - sqrt(5)", "exp(-1000)", "sin(10^20)", "acos(0.3)", "log(7, 3)", "sin(pi)", "floor(ln(e^3))", "1/3 + 1/6"] {
+    append(answers, run(typed(e, "rad", "", "m", "ft"), []).status)
+}
+t.check("ten expressions, irrational, tiny, huge, zero and exact: all verified", answers, ["verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified"])
+t.check("degrees: verified", run(typed("sin(30) + atan2(1, -1)", "deg", "", "m", "ft"), []).status, "verified")
+let example = typed("sin(ln(2) * 3)", "rad", "98.6", "degF", "degC")
+t.check("with a conversion: verified, 98.6 degF = 37 degC", [run(example, []).status, run(example, []).answer.converted], ["verified", "37 degC"])
+t.check("method 1 broken: outvoted", [run(example, [1]).status, run(example, [1]).outvoted], ["majority", 1])
+t.check("method 2 broken: outvoted", [run(example, [2]).status, run(example, [2]).outvoted], ["majority", 2])
+t.check("method 3 broken: outvoted", [run(example, [3]).status, run(example, [3]).outvoted], ["majority", 3])
+let changed = screen.calculate(example[0], example[1], example[2], example[3], example[4], example[5])
+changed.result = "0.873405081776"
+t.check("an answer shown one digit off: outvoted, the proved one shown", [sc.verify("math", example, changed, []).status, sc.verify("math", example, changed, []).answer.result], ["majority", "0.873405081775"])
+let row = screen.calculate(example[0], example[1], example[2], example[3], example[4], example[5])
+row.rows[0][2] = "310.151"
+t.check("a conversion row changed: outvoted", sc.verify("math", example, row, []).outvoted, 1)
+let irrational = screen.calculate("", "rad", "sqrt(2)", "m", "ft", table_data)
+t.check("a value with no exact form isn't converted (it would need a float)", "exact number" in irrational.converted, true)
+
+t.finish()

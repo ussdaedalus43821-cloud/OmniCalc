@@ -1,0 +1,861 @@
+# src/check/math_series.nova - method 3 of the Math screen's self-check.
+#
+# Works the expression again from its parsed form on its own values: exact
+# rationals [n, d], or fixed-point ranges {lo, hi, s} (every real v with
+# lo / 10^s <= v <= hi / 10^s, rounded outward). Its functions share nothing
+# with the calculator (src/math/proved.nova) or with method 2
+# (math_powers.nova):
+#   pi   Stormer: 24 atan(1/8) + 8 atan(1/57) + 4 atan(1/239)
+#   ln   series.nova: k ln 2 + 2 atanh((m - 1) / (m + 1))
+#   exp  series.nova: (exp(x / 2^s))^(2^s), Taylor; below 0 as 1 / exp(-x)
+#   sin, cos  divide by 2^10, Taylor, then double angles ten times
+#   atan shifted: atan x = atan(1/2) + atan((x - 1/2) / (1 + x/2)), then
+#        its alternating series
+# Places rise from 40 to 640 until both ends show the same 12 significant
+# digits.
+
+import "./series.nova" as se
+import "../math/scientific.nova" as sci
+
+let LEVELS = [40, 80, 160, 320, 640]
+let MAX_EXP = 5000
+let S = {places: 40, final: false, memo: {}}
+
+def fail(message) {
+    throw("math3: " + message)
+}
+def undecided(what) {
+    throw("math3: undecided: " + what)
+}
+def up_div(a, b) {
+    return 0 - ((0 - a) // b)
+}
+def digits_of(n) {
+    if n == 0 {
+        return 0
+    }
+    return len(str(abs(n)))
+}
+def p10(k) {
+    return pow(10, k)
+}
+def common(a, b) {
+    let x = abs(a)
+    let y = abs(b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+
+# ================================================================ values
+def rat(a, b) {
+    if b == 0 {
+        fail("division by zero")
+    }
+    let x = a
+    let y = b
+    if y < 0 {
+        x = 0 - x
+        y = 0 - y
+    }
+    let g = common(x, y)
+    if g > 1 {
+        x = x // g
+        y = y // g
+    }
+    return {kind: "rat", a: x, b: y}
+}
+def is_rat(v) {
+    return v.kind == "rat"
+}
+def fix(lo, hi, s) {
+    return {kind: "fix", lo: lo, hi: hi, s: s}
+}
+def work() {
+    return S.places + 12
+}
+def as_fix(v) {
+    if is_rat(v) {
+        return fix(v.a * p10(work()) // v.b, up_div(v.a * p10(work()), v.b), work())
+    }
+    return v
+}
+def at_scale(v, s) {
+    if s == v.s {
+        return v
+    }
+    if s > v.s {
+        let k = p10(s - v.s)
+        return fix(v.lo * k, v.hi * k, s)
+    }
+    let k = p10(v.s - s)
+    return fix(v.lo // k, up_div(v.hi, k), s)
+}
+def plus(a, b) {
+    let s = a.s
+    if b.s > s {
+        s = b.s
+    }
+    let x = at_scale(a, s)
+    let y = at_scale(b, s)
+    return fix(x.lo + y.lo, x.hi + y.hi, s)
+}
+def minus_of(a) {
+    return fix(0 - a.hi, 0 - a.lo, a.s)
+}
+def less(a, b) {
+    return plus(a, minus_of(b))
+}
+def low_high(list) {
+    let lo = list[0]
+    let hi = list[0]
+    for x in list {
+        if x < lo {
+            lo = x
+        }
+        if x > hi {
+            hi = x
+        }
+    }
+    return [lo, hi]
+}
+def times(a, b) {
+    let s = a.s
+    if b.s > s {
+        s = b.s
+    }
+    let lh = low_high([a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi])
+    let k = p10(a.s + b.s - s)
+    return fix(lh[0] // k, up_div(lh[1], k), s)
+}
+def side(a) {
+    if a.lo > 0 {
+        return 1
+    }
+    if a.hi < 0 {
+        return -1
+    }
+    return 0
+}
+def over(a, b) {
+    if side(b) == 0 {
+        if S.final {
+            fail("division by zero")
+        }
+        undecided("divisor")
+    }
+    let big = abs(b.lo)
+    if abs(b.hi) > big {
+        big = abs(b.hi)
+    }
+    let s = a.s
+    if b.s > s {
+        s = b.s
+    }
+    let more = digits_of(big) - b.s
+    if more > 0 {
+        s = s + more
+    }
+    let k = p10(s + b.s - a.s)
+    let lows = []
+    let highs = []
+    for x in [a.lo, a.hi] {
+        for y in [b.lo, b.hi] {
+            append(lows, x * k // y)
+            append(highs, up_div(x * k, y))
+        }
+    }
+    return fix(low_high(lows)[0], low_high(highs)[1], s)
+}
+def whole(k) {
+    return fix(k * p10(work()), k * p10(work()), work())
+}
+def mid_width(v) {
+    # middle and half-width as exact rationals
+    return [rat(v.lo + v.hi, 2 * p10(v.s)), rat(v.hi - v.lo, 2 * p10(v.s))]
+}
+def spread(v, w) {
+    let d = up_div(w.a * p10(v.s), w.b)
+    return fix(v.lo - d, v.hi + d, v.s)
+}
+def joined(a, b) {
+    let s = a.s
+    if b.s > s {
+        s = b.s
+    }
+    return fix(at_scale(a, s).lo, at_scale(b, s).hi, s)
+}
+
+# ================================================================ pi
+# atan(1 / k) for a whole k >= 2 by its alternating series.
+def atan_inverse(k, s) {
+    let scale = p10(s)
+    let pw_ = scale // k
+    let sum_lo = pw_
+    let sum_hi = pw_ + 1
+    let j = 0
+    let kk = k * k
+    while pw_ > 0 {
+        j = j + 1
+        pw_ = pw_ // kk
+        if j % 2 == 1 {
+            sum_lo = sum_lo - up_div(pw_ + 1, 2 * j + 1)
+            sum_hi = sum_hi - pw_ // (2 * j + 1)
+        } else {
+            sum_lo = sum_lo + pw_ // (2 * j + 1)
+            sum_hi = sum_hi + up_div(pw_ + 1, 2 * j + 1)
+        }
+    }
+    return fix(sum_lo - j - 2, sum_hi + j + 2, s)
+}
+
+def pi_fix() {
+    let key = "pi" + str(work())
+    if key in S.memo {
+        return S.memo[key]
+    }
+    let s = work() + 4
+    let a = atan_inverse(8, s)
+    let b = atan_inverse(57, s)
+    let c = atan_inverse(239, s)
+    let value = at_scale(plus(plus(fix(24 * a.lo, 24 * a.hi, s), fix(8 * b.lo, 8 * b.hi, s)), fix(4 * c.lo, 4 * c.hi, s)), work())
+    S.memo[key] = value
+    return value
+}
+
+# ================================================================ ln, exp (series.nova)
+def ln_rational(a, b) {
+    # places for the result: more when a / b is near 1 (a small answer)
+    let s = work()
+    let gap = abs(a - b)
+    if gap * 100 < b {
+        s = s + digits_of(b) - digits_of(gap) + 2
+    }
+    let r = se.ln_scaled(a, b, s)
+    return fix(r[0], r[1], s)
+}
+
+def ln_fix(v) {
+    if side(v) <= 0 {
+        if v.hi > 0 and not S.final {
+            undecided("ln near zero")
+        }
+        fail("ln of zero or a negative number")
+    }
+    let low = fix(0, 0, work())
+    let high = fix(0, 0, work())
+    if v.lo != p10(v.s) {
+        low = ln_rational(v.lo, p10(v.s))
+    }
+    if v.hi != p10(v.s) {
+        high = ln_rational(v.hi, p10(v.s))
+    }
+    return joined(low, high)
+}
+
+# exp of an exact y / 10^s, with relative precision: a negative exponent is
+# 1 / exp(-y), at enough places for the small answer.
+def exp_at(y, s) {
+    if abs(y) > MAX_EXP * p10(s) {
+        fail("exp out of range")
+    }
+    let negative = y < 0
+    let m = abs(y)
+    let big = (m // p10(s)) * 4343 // 10000 + 2
+    let places = work() + digits_of(m // p10(s)) + 2
+    # the input at this many places
+    let input_lo = m * p10(places) // p10(s)
+    let input_hi = up_div(m * p10(places), p10(s))
+    let r = se.exp_scaled([input_lo, input_hi], places)
+    let grown = fix(r[0], r[1], places)
+    if not negative {
+        return grown
+    }
+    let t = places + big + 2
+    let one = fix(p10(t), p10(t), t)
+    return at_scale(over(one, grown), t)
+}
+
+def exp_fix(v) {
+    return joined(exp_at(v.lo, v.s), exp_at(v.hi, v.s))
+}
+
+# ================================================================ sin, cos, atan
+def sin_cos_tiny(a, b, s) {
+    # |a / b| < 10^-3: Taylor. Both series alternate with shrinking terms,
+    # so the value is within the first term left out of the partial sum;
+    # each term is rounded up, at most one unit off.
+    let scale = p10(s)
+    let x = abs(a)
+    let t2a = x * x
+    let t2b = b * b
+    let sine = scale * x // b
+    let term = up_div(scale * x, b)
+    let cosine = scale
+    let cterm = scale
+    let k = 0
+    while term > 1 or cterm > 1 {
+        k = k + 1
+        term = up_div(term * t2a, t2b * (2 * k) * (2 * k + 1))
+        cterm = up_div(cterm * t2a, t2b * (2 * k - 1) * (2 * k))
+        if k % 2 == 1 {
+            sine = sine - term
+            cosine = cosine - cterm
+        } else {
+            sine = sine + term
+            cosine = cosine + cterm
+        }
+    }
+    let slack = k + 3
+    let sv = fix(sine - slack, sine + slack, s)
+    if a < 0 {
+        sv = minus_of(sv)
+    }
+    return [sv, fix(cosine - slack, cosine + slack, s)]
+}
+
+def sin_cos_fix(v) {
+    let mw = mid_width(v)
+    let m = mw[0]
+    let two_pi = fix(2 * pi_fix().lo, 2 * pi_fix().hi, pi_fix().s)
+    let digits = digits_of(m.a) - digits_of(m.b)
+    if digits > 0 {
+        # a bigger input needs pi to more places
+        let key = "pi" + str(work())
+        let s = work() + digits + 4
+        let a = atan_inverse(8, s)
+        let b = atan_inverse(57, s)
+        let c = atan_inverse(239, s)
+        let pi_more = plus(plus(fix(24 * a.lo, 24 * a.hi, s), fix(8 * b.lo, 8 * b.hi, s)), fix(4 * c.lo, 4 * c.hi, s))
+        two_pi = fix(2 * pi_more.lo, 2 * pi_more.hi, s)
+    }
+    let tp = (two_pi.lo + two_pi.hi) // 2
+    # k = round(m / 2 pi)
+    let k = (2 * m.a * p10(two_pi.s) + m.b * tp) // (2 * m.b * tp)
+    let t = less(at_scale(as_fix(m), two_pi.s), fix(two_pi.lo * k, two_pi.hi * k, two_pi.s))
+    if k < 0 {
+        t = less(at_scale(as_fix(m), two_pi.s), fix(two_pi.hi * k, two_pi.lo * k, two_pi.s))
+    }
+    let tw = mid_width(t)
+    let s = work() + 8
+    let pair = sin_cos_tiny(tw[0].a, tw[0].b * 1024, s)
+    let sv = spread(pair[0], rat(tw[1].a, tw[1].b * 1024))
+    let cv = spread(pair[1], rat(tw[1].a, tw[1].b * 1024))
+    for i = 1 to 10 {
+        let ns = times(fix(2 * sv.lo, 2 * sv.hi, sv.s), cv)
+        let c2 = times(cv, cv)
+        let nc = fix(2 * c2.lo - p10(c2.s), 2 * c2.hi - p10(c2.s), c2.s)
+        sv = ns
+        cv = nc
+    }
+    return [spread(sv, mw[1]), spread(cv, mw[1])]
+}
+
+# atan of an exact |y| <= 0.34 by its alternating series.
+def atan_series(a, b, s) {
+    let negative = a < 0
+    let x = abs(a)
+    let scale = p10(s)
+    let pw_lo = scale * x // b
+    let pw_hi = up_div(scale * x, b)
+    let lo = pw_lo
+    let hi = pw_hi
+    let j = 0
+    while pw_hi > 1 {
+        j = j + 1
+        pw_lo = pw_lo * x * x // (b * b)
+        pw_hi = up_div(pw_hi * x * x, b * b)
+        if j % 2 == 1 {
+            lo = lo - up_div(pw_hi, 2 * j + 1)
+            hi = hi - pw_lo // (2 * j + 1)
+        } else {
+            lo = lo + pw_lo // (2 * j + 1)
+            hi = hi + up_div(pw_hi, 2 * j + 1)
+        }
+    }
+    let out = fix(lo - 2, hi + 2, s)
+    if negative {
+        return minus_of(out)
+    }
+    return out
+}
+
+def atan_rational(a, b) {
+    if a < 0 {
+        return minus_of(atan_rational(0 - a, b))
+    }
+    if a == 0 {
+        return fix(0, 0, work())
+    }
+    let s = work() + 6
+    if a > b {
+        let half = over(pi_fix(), whole(2))
+        return less(at_scale(half, s), atan_rational(b, a))
+    }
+    if 10 * a <= 3 * b {
+        return atan_series(a, b, s)
+    }
+    # atan(1/2) + atan((y - 1/2) / (1 + y/2)) = ... ((2a - b) / (2b + a))
+    return plus(atan_series(1, 2, s), atan_series(2 * a - b, 2 * b + a, s))
+}
+
+def atan_fix(v) {
+    return joined(atan_rational(v.lo, p10(v.s)), atan_rational(v.hi, p10(v.s)))
+}
+
+def sqrt_fix(v) {
+    if v.lo < 0 {
+        if v.hi >= 0 and not S.final {
+            undecided("sqrt near zero")
+        }
+        if v.hi < 0 {
+            fail("sqrt of a negative number")
+        }
+    }
+    let lo = v.lo
+    if lo < 0 {
+        lo = 0
+    }
+    let low = root2(lo * p10(v.s))
+    let high = root2(v.hi * p10(v.s))
+    if high * high < v.hi * p10(v.s) {
+        high = high + 1
+    }
+    return fix(low, high, v.s)
+}
+
+# floor(sqrt(n)) by Newton's method on whole numbers, from above.
+def root2(n) {
+    if n < 2 {
+        return n
+    }
+    let x = p10(digits_of(n) // 2 + 1)
+    while true {
+        let y = (x + n // x) // 2
+        if y >= x {
+            return x
+        }
+        x = y
+    }
+}
+
+# ================================================================ the expression
+let TRANS = ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "exp", "ln", "log10", "log2", "log"]
+
+def to_rad(x, angle) {
+    if angle == "deg" {
+        return over(times(x, pi_fix()), whole(180))
+    }
+    return x
+}
+def to_deg(x, angle) {
+    if angle == "deg" {
+        return over(times(x, whole(180)), pi_fix())
+    }
+    return x
+}
+def quarter_turn() {
+    return over(pi_fix(), whole(2))
+}
+
+def asin_fix(x) {
+    let rest = less(whole(1), times(x, x))
+    if side(rest) < 0 {
+        fail("asin out of range")
+    }
+    if side(rest) == 0 {
+        if not S.final {
+            undecided("asin near 1")
+        }
+        if x.lo > 0 {
+            return quarter_turn()
+        }
+        return minus_of(quarter_turn())
+    }
+    return atan_fix(over(x, sqrt_fix(rest)))
+}
+
+# The calculator's exact special values (so both give the same kind).
+def exact_special(name, v) {
+    if v.a == 0 and (name == "sin" or name == "tan" or name == "asin" or name == "atan" or name == "sinh" or name == "tanh") {
+        return rat(0, 1)
+    }
+    if v.a == 0 and (name == "cos" or name == "cosh" or name == "exp") {
+        return rat(1, 1)
+    }
+    if v.a == v.b and (name == "ln" or name == "log10" or name == "log2" or name == "acos") {
+        return rat(0, 1)
+    }
+    if v.b == 1 and v.a > 0 and name == "log10" {
+        let k = digits_of(v.a) - 1
+        if v.a == p10(k) {
+            return rat(k, 1)
+        }
+    }
+    if v.b == 1 and v.a > 0 and name == "log2" {
+        let k = 0
+        let m = v.a
+        while m % 2 == 0 {
+            m = m // 2
+            k = k + 1
+        }
+        if m == 1 {
+            return rat(k, 1)
+        }
+    }
+    return {}
+}
+
+def trans(name, vals, angle) {
+    let a = vals[0]
+    if len(vals) == 1 and is_rat(a) {
+        let sp = exact_special(name, a)
+        if "kind" in sp {
+            return sp
+        }
+        if (name == "asin" or name == "acos") and abs(a.a) == a.b {
+            if name == "acos" {
+                return to_deg(pi_fix(), angle)
+            }
+            if a.a > 0 {
+                return to_deg(quarter_turn(), angle)
+            }
+            return to_deg(minus_of(quarter_turn()), angle)
+        }
+    }
+    let x = as_fix(a)
+    if name == "sin" or name == "cos" or name == "tan" {
+        let pair = sin_cos_fix(to_rad(x, angle))
+        if name == "sin" {
+            return pair[0]
+        }
+        if name == "cos" {
+            return pair[1]
+        }
+        if side(pair[1]) == 0 {
+            if S.final {
+                fail("tan undefined")
+            }
+            undecided("tan pole")
+        }
+        return over(pair[0], pair[1])
+    }
+    if name == "asin" {
+        return to_deg(asin_fix(x), angle)
+    }
+    if name == "acos" {
+        return to_deg(less(quarter_turn(), asin_fix(x)), angle)
+    }
+    if name == "atan" {
+        return to_deg(atan_fix(x), angle)
+    }
+    if name == "atan2" {
+        let y = x
+        let xx = as_fix(vals[1])
+        let sx = side(xx)
+        let sy = side(y)
+        if sx == 0 and sy == 0 {
+            if is_rat(a) and is_rat(vals[1]) and a.a == 0 and vals[1].a == 0 {
+                fail("atan2(0, 0)")
+            }
+            undecided("atan2")
+        }
+        if sx > 0 {
+            return to_deg(atan_fix(over(y, xx)), angle)
+        }
+        if sx < 0 {
+            if y.lo >= 0 {
+                return to_deg(plus(atan_fix(over(y, xx)), pi_fix()), angle)
+            }
+            if sy < 0 {
+                return to_deg(less(atan_fix(over(y, xx)), pi_fix()), angle)
+            }
+            undecided("atan2 axis")
+        }
+        if sy > 0 {
+            return to_deg(less(quarter_turn(), atan_fix(over(xx, y))), angle)
+        }
+        return to_deg(less(minus_of(quarter_turn()), atan_fix(over(xx, y))), angle)
+    }
+    if name == "exp" {
+        return exp_fix(x)
+    }
+    if name == "sinh" or name == "cosh" or name == "tanh" {
+        let up = exp_fix(x)
+        let down = exp_fix(minus_of(x))
+        if name == "sinh" {
+            return over(less(up, down), whole(2))
+        }
+        if name == "cosh" {
+            return over(plus(up, down), whole(2))
+        }
+        return over(less(up, down), plus(up, down))
+    }
+    if name == "ln" {
+        return ln_fix(x)
+    }
+    if name == "log10" {
+        return over(ln_fix(x), ln_rational(10, 1))
+    }
+    if name == "log2" {
+        return over(ln_fix(x), ln_rational(2, 1))
+    }
+    let lb = ln_fix(as_fix(vals[1]))
+    if side(lb) == 0 {
+        if is_rat(vals[1]) {
+            fail("log base 1")
+        }
+        undecided("log base")
+    }
+    return over(ln_fix(x), lb)
+}
+
+def floor_fix(v) {
+    let a = v.lo // p10(v.s)
+    let b = v.hi // p10(v.s)
+    if a == b {
+        return rat(a, 1)
+    }
+    if not S.final {
+        undecided("floor")
+    }
+    return rat(b, 1)
+}
+
+def sci_call(name, vals) {
+    let svals = []
+    for v in vals {
+        append(svals, sci.exact(v.a, v.b))
+    }
+    let out = sci.call_function(name, svals, {angle: "rad"}, 0)
+    if out.kind == "float" {
+        return {}
+    }
+    return rat(out.num, out.den)
+}
+
+def whole_value(v) {
+    if is_rat(v) {
+        return v
+    }
+    let f = floor_fix(plus(v, as_fix(rat(1, 2))))
+    if side(less(v, as_fix(f))) != 0 {
+        fail("needs whole numbers")
+    }
+    return f
+}
+
+def other(name, vals) {
+    let all_rat = true
+    for v in vals {
+        if not is_rat(v) {
+            all_rat = false
+        }
+    }
+    if all_rat {
+        let out = sci_call(name, vals)
+        if "kind" in out {
+            return out
+        }
+    }
+    let x = as_fix(vals[0])
+    if name == "sqrt" {
+        return sqrt_fix(x)
+    }
+    if name == "root" {
+        return raise(vals[0], rat(1, vals[1].a))
+    }
+    if name == "abs" {
+        if side(x) < 0 {
+            return minus_of(x)
+        }
+        return x
+    }
+    if name == "floor" {
+        return floor_fix(x)
+    }
+    if name == "ceil" {
+        let f = floor_fix(minus_of(x))
+        return rat(0 - f.a, 1)
+    }
+    if name == "round" {
+        let k = 0
+        if len(vals) == 2 {
+            k = vals[1].a
+        }
+        let f = floor_fix(plus(times(x, whole(p10(k))), as_fix(rat(1, 2))))
+        return rat(f.a, p10(k))
+    }
+    if name == "mod" {
+        let y = as_fix(vals[1])
+        let f = floor_fix(over(x, y))
+        return less(x, times(y, as_fix(f)))
+    }
+    if name == "min" or name == "max" {
+        let best = vals[0]
+        for v in vals {
+            let sgn = side(less(as_fix(v), as_fix(best)))
+            if sgn == 0 and not (is_rat(v) and is_rat(best)) and not S.final {
+                undecided(name)
+            }
+            if (name == "min" and sgn < 0) or (name == "max" and sgn > 0) {
+                best = v
+            }
+        }
+        return best
+    }
+    let wholes = []
+    for v in vals {
+        append(wholes, whole_value(v))
+    }
+    return sci_call(name, wholes)
+}
+
+def raise(base, ex) {
+    if is_rat(base) and is_rat(ex) {
+        let s = sci.power(sci.exact(base.a, base.b), sci.exact(ex.a, ex.b))
+        if s.kind == "exact" {
+            return rat(s.num, s.den)
+        }
+    }
+    if is_rat(ex) and ex.b == 1 {
+        let n = ex.a
+        if n == 0 {
+            return rat(1, 1)
+        }
+        let b = as_fix(base)
+        if side(b) == 0 and n < 0 {
+            undecided("negative power near zero")
+        }
+        let result = whole(1)
+        for i = 1 to abs(n) {
+            result = times(result, b)
+        }
+        if n < 0 {
+            return over(whole(1), result)
+        }
+        return result
+    }
+    let b = as_fix(base)
+    let sg = side(b)
+    if sg == 0 {
+        if is_rat(base) and base.a == 0 {
+            if side(as_fix(ex)) > 0 {
+                return rat(0, 1)
+            }
+            fail("division by zero")
+        }
+        undecided("power near zero")
+    }
+    if sg < 0 {
+        if is_rat(ex) and ex.b % 2 == 1 {
+            let m = exp_fix(times(as_fix(ex), ln_fix(minus_of(b))))
+            if ex.a % 2 == 0 {
+                return m
+            }
+            return minus_of(m)
+        }
+        fail("not a real number")
+    }
+    return exp_fix(times(as_fix(ex), ln_fix(b)))
+}
+
+def node_value(tree, angle) {
+    let kind = tree.node
+    if kind == "num" {
+        return rat(tree.value.num, tree.value.den)
+    }
+    if kind == "name" {
+        if tree.name == "pi" {
+            return pi_fix()
+        }
+        if tree.name == "e" {
+            return exp_at(1, 0)
+        }
+        fail("unknown name")
+    }
+    if kind == "neg" {
+        let v = node_value(tree.arg, angle)
+        if is_rat(v) {
+            return rat(0 - v.a, v.b)
+        }
+        return minus_of(v)
+    }
+    if kind == "fact" {
+        let v = whole_value(node_value(tree.arg, angle))
+        let out = sci.eval_ast({node: "fact", arg: {node: "num", value: sci.exact(v.a, v.b)}}, {angle: "rad"})
+        return rat(out.num, out.den)
+    }
+    if kind == "call" {
+        let vals = []
+        for argument in tree.args {
+            append(vals, node_value(argument, angle))
+        }
+        if tree.name in TRANS {
+            return trans(tree.name, vals, angle)
+        }
+        return other(tree.name, vals)
+    }
+    let left = node_value(tree.left, angle)
+    let right = node_value(tree.right, angle)
+    if tree.op == "^" {
+        return raise(left, right)
+    }
+    if is_rat(left) and is_rat(right) {
+        if tree.op == "+" {
+            return rat(left.a * right.b + right.a * left.b, left.b * right.b)
+        }
+        if tree.op == "-" {
+            return rat(left.a * right.b - right.a * left.b, left.b * right.b)
+        }
+        if tree.op == "*" {
+            return rat(left.a * right.a, left.b * right.b)
+        }
+        if right.a == 0 {
+            fail("division by zero")
+        }
+        return rat(left.a * right.b, left.b * right.a)
+    }
+    if tree.op == "+" {
+        return plus(as_fix(left), as_fix(right))
+    }
+    if tree.op == "-" {
+        return less(as_fix(left), as_fix(right))
+    }
+    if tree.op == "*" {
+        return times(as_fix(left), as_fix(right))
+    }
+    if is_rat(right) and right.a == 0 {
+        fail("division by zero")
+    }
+    return over(as_fix(left), as_fix(right))
+}
+
+export def evaluate(tree, angle, decided) {
+    S["memo"] = {}
+    for i = 0 to len(LEVELS) - 1 {
+        S["places"] = LEVELS[i]
+        S["final"] = i == len(LEVELS) - 1
+        let out = {}
+        try {
+            out = {v: node_value(tree, angle)}
+        } catch problem {
+            if not ("undecided:" in str(problem)) or S.final {
+                throw(problem)
+            }
+        }
+        if "v" in out {
+            let v = out.v
+            if is_rat(v) {
+                return {exact: [v.a, v.b]}
+            }
+            if decided(v.lo, v.hi, p10(v.s)) or S.final {
+                return {ends: [v.lo, v.hi, p10(v.s)], final: S.final}
+            }
+        }
+    }
+    fail("could not decide")
+}
