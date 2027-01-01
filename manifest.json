@@ -59,13 +59,18 @@
   },
   {
    "path": "src/app/savings_screen.nova",
-   "sha256": "f0693f8f8e4a116c0d5942fd4ac741e3e4f5aebafb410ddcd843b4e23a8a5cca",
-   "bytes": 6301
+   "sha256": "4aefe41283a2abf52038b9d57ea06f07d5f5638e3da636836f39209ab6878089",
+   "bytes": 6737
   },
   {
    "path": "src/app/tip_screen.nova",
    "sha256": "df7c1543ac8272852da12ab8ab323835bf55b30c5af9f94c6b577ab986760b8c",
    "bytes": 2645
+  },
+  {
+   "path": "src/core/bounds.nova",
+   "sha256": "39d5fdad594768e75bb421c2a2b21c9c7b43ff6e7c98d5dc212a03ec435cc2f4",
+   "bytes": 4550
   },
   {
    "path": "src/core/dates.nova",
@@ -99,8 +104,8 @@
   },
   {
    "path": "src/finance/cashflow.nova",
-   "sha256": "366c533e0ee78faeb30f64119d589778171a8baf8e0dd427af7472b96a5b029d",
-   "bytes": 30600
+   "sha256": "3afe438053e6946bb8095ba5d0262bdcc603741d5245136ed9d40000eb44a03c",
+   "bytes": 33653
   },
   {
    "path": "src/finance/debt_payoff.nova",
@@ -119,8 +124,8 @@
   },
   {
    "path": "src/finance/tvm.nova",
-   "sha256": "786489a59f2ae8b8240eb9294bb11fe1d5916f29910f02fb8b9193e2b1e24ce4",
-   "bytes": 13066
+   "sha256": "9ecf53d784df19472e31f7b5c12023a9a8d7c53d926cc0796913dc7341a94a70",
+   "bytes": 15769
   },
   {
    "path": "src/host/__init__.py",
