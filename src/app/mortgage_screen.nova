@@ -16,29 +16,18 @@
 #   - a yearly table: [year, interest, principal, balance], whose interest
 #     and principal columns add up exactly to the schedule's totals;
 #   - chart: the yearly interest and principal as stacked bars, already laid
-#     out in the SVG's own coordinates (whole numbers), so no host does
-#     any arithmetic to draw it. Bar heights are value * plot height / the
-#     tallest year's total, rounded half-up (money.round_half_up_whole).
+#     out in the SVG's own coordinates by loan_view.chart().
 
 import "./parse_helpers.nova" as inputs
 import "../core/money.nova" as money
 import "../finance/tvm.nova" as tvm
 import "../finance/amortization.nova" as am
+import "./loan_view.nova" as view
 
 let CURRENCY = inputs.CURRENCY
 let SCALE = inputs.SCALE
 let MONTHS_PER_YEAR = inputs.MONTHS_PER_YEAR
 let MAX_YEARS = 50
-
-# The chart's coordinate system (an SVG viewBox; the browser scales it).
-let CHART_WIDTH = 640
-let CHART_HEIGHT = 262
-let PLOT_LEFT = 8
-let PLOT_TOP = 12
-let PLOT_WIDTH = 624
-let PLOT_HEIGHT = 216
-# Space between bars, in the same units, when there is room for it.
-let BAR_GAP = 2
 
 let ASSUMPTIONS = [
     "Loan amount = home price - down payment.",
@@ -49,103 +38,9 @@ let ASSUMPTIONS = [
     "Extra payments go straight to principal each month; the savings compare the same loan with no extra payments."
 ]
 
-# 291 -> "24 years 3 months", 12 -> "1 year", 5 -> "5 months".
+# 291 -> "24 years 3 months" (loan_view.duration_text; kept here for callers).
 export def duration_text(months) {
-    let years = months // MONTHS_PER_YEAR
-    let rest = months % MONTHS_PER_YEAR
-    let parts = []
-    if years > 0 {
-        let unit = " years"
-        if years == 1 {
-            unit = " year"
-        }
-        append(parts, str(years) + unit)
-    }
-    if rest > 0 {
-        let unit = " months"
-        if rest == 1 {
-            unit = " month"
-        }
-        append(parts, str(rest) + unit)
-    }
-    return join(parts, " ")
-}
-
-# Schedule rows [period, payment, interest, principal, balance, regular,
-# extra, adjustment] -> yearly rows [year, interest, principal, balance].
-def yearly_rows(table_rows) {
-    let years = []
-    let year = 0
-    let interest = 0
-    let principal = 0
-    let balance = 0
-    for r in table_rows {
-        let this_year = (r[0] - 1) // MONTHS_PER_YEAR + 1
-        if this_year != year and year > 0 {
-            append(years, [year, interest, principal, balance])
-            interest = 0
-            principal = 0
-        }
-        year = this_year
-        interest = interest + r[2]
-        principal = principal + r[3]
-        balance = r[4]
-    }
-    append(years, [year, interest, principal, balance])
-    return years
-}
-
-# Yearly rows -> stacked bars in chart coordinates. Bar i spans
-# [PLOT_LEFT + i * PLOT_WIDTH / n, PLOT_LEFT + (i + 1) * PLOT_WIDTH / n),
-# each edge rounded half-up, so the bars tile the plot exactly.
-def chart(years) {
-    let n = len(years)
-    let peak = 0
-    for y in years {
-        if y[1] + y[2] > peak {
-            peak = y[1] + y[2]
-        }
-    }
-    let gap = BAR_GAP
-    if PLOT_WIDTH // n < 4 * BAR_GAP {
-        gap = 0
-    }
-    let bars = []
-    let labels = []
-    let base = PLOT_TOP + PLOT_HEIGHT
-    for i = 0 to n - 1 {
-        let y = years[i]
-        let left = PLOT_LEFT + money.round_half_up_whole(i * PLOT_WIDTH, n)
-        let right = PLOT_LEFT + money.round_half_up_whole((i + 1) * PLOT_WIDTH, n)
-        let lower_h = money.round_half_up_whole(y[2] * PLOT_HEIGHT, peak)
-        let total_h = money.round_half_up_whole((y[1] + y[2]) * PLOT_HEIGHT, peak)
-        append(bars, {
-            label: "Year " + str(y[0]),
-            x: left,
-            width: right - left - gap,
-            lower: {y: base - lower_h, height: lower_h, amount: y[2]},
-            upper: {y: base - total_h, height: total_h - lower_h, amount: y[1]}
-        })
-        # Year 1, every 5th year and the last; a 5th year within 2 of the
-        # last is skipped so the two labels never overlap (25 on a 26-year loan).
-        if y[0] == 1 or i == n - 1 or (y[0] % 5 == 0 and n - y[0] > 2) {
-            append(labels, {x: left + (right - left - gap) // 2, text: str(y[0])})
-        }
-    }
-    return {
-        kind: "stacked_bars",
-        title: "Principal and interest paid each year",
-        width: CHART_WIDTH,
-        height: CHART_HEIGHT,
-        plot: {left: PLOT_LEFT, top: PLOT_TOP, width: PLOT_WIDTH, height: PLOT_HEIGHT},
-        lower_name: "Principal",
-        upper_name: "Interest",
-        peak: peak,
-        axis_label: "Year",
-        label_y: base + 26,
-        bars: bars,
-        labels: labels
-    }
+    return view.duration_text(months)
 }
 
 export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
@@ -181,7 +76,7 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
         let saved = plain.total_interest - table.total_interest
         if sooner > 0 {
             saving = {
-                before: "Your extra payments pay it off " + duration_text(sooner) + " sooner and save ",
+                before: "Your extra payments pay it off " + view.duration_text(sooner) + " sooner and save ",
                 amount: saved,
                 after: " in interest."
             }
@@ -195,7 +90,7 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
         }
     }
 
-    let years_table = yearly_rows(table.rows)
+    let years_table = view.yearly_rows(table.rows)
     let monthly_rows = []
     for r in table.rows {
         append(monthly_rows, [r[0], r[1], r[2], r[3], r[4], r[6], r[7]])
@@ -204,14 +99,14 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
         currency: CURRENCY,
         scale: SCALE,
         answer_payment: {before: "Your monthly payment is ", amount: payment.minor, after: "."},
-        answer_interest: {before: "You'll pay ", amount: table.total_interest, after: " in interest, and the loan is paid off in " + duration_text(table.payoff_period) + "."},
+        answer_interest: {before: "You'll pay ", amount: table.total_interest, after: " in interest, and the loan is paid off in " + view.duration_text(table.payoff_period) + "."},
         answer_saving: saving,
         loan_amount: principal.minor,
         payment: payment.minor,
         total_interest: table.total_interest,
         total_paid: table.total_paid,
         payoff_period: table.payoff_period,
-        payoff_text: duration_text(table.payoff_period),
+        payoff_text: view.duration_text(table.payoff_period),
         columns: ["year", "interest", "principal", "balance"],
         column_kinds: ["count", "money", "money", "money"],
         rows: years_table,
@@ -221,7 +116,7 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
             column_kinds: ["count", "money", "money", "money", "money", "money", "money"],
             rows: monthly_rows
         }],
-        chart: chart(years_table),
+        chart: view.chart(years_table),
         assumptions: ASSUMPTIONS
     }
 }

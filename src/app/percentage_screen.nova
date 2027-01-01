@@ -1,0 +1,97 @@
+# src/app/percentage_screen.nova - the percentage calculator, behind one call
+# for the hosts. Input boxes AS TYPED in; integers, scales and strings out.
+#
+# mode:
+#   "of"      - what is X% of Y        = X * Y / 100
+#   "is_what" - X is what % of Y       = X / Y * 100
+#   "change"  - % change from X to Y   = (Y - X) / X * 100
+# X and Y are typed with up to 6 decimals and parsed exactly, so each answer
+# is an exact fraction. It's shown exactly when it has at most 6 decimals
+# ("exactly 12.5"), and otherwise rounded half-up to 6 ("about 33.333333").
+
+import "../core/parse.nova" as parse
+import "../core/money.nova" as money
+
+let INPUT_SCALE = 6
+let MAX_SCALE = 6
+
+let ASSUMPTIONS = [
+    "The numbers are used exactly as typed (up to 6 decimal places); nothing is rounded along the way.",
+    "The answer is shown exactly when it has 6 decimal places or fewer, and otherwise rounded half-up to 6 places (marked \"about\").",
+    "Percent change = (new - old) / old x 100."
+]
+
+# top / bottom -> {value, scale, exact}: the fewest decimals (0-6) that show
+# it exactly, or 6 decimals rounded half-up when none do.
+export def decimal_of(top, bottom) {
+    let n = top
+    let d = bottom
+    if d < 0 {
+        n = 0 - n
+        d = 0 - d
+    }
+    for s = 0 to MAX_SCALE {
+        let scaled = n * pow(10, s)
+        if scaled % d == 0 {
+            return {value: scaled // d, scale: s, exact: true}
+        }
+    }
+    return {value: money.round_half_up_whole(n * pow(10, MAX_SCALE), d), scale: MAX_SCALE, exact: false}
+}
+
+def how(result) {
+    if result.exact {
+        return "exactly "
+    }
+    return "about "
+}
+
+export def calculate(mode, x_text, y_text) {
+    let x = parse.decimal(x_text, INPUT_SCALE, "X")
+    let y = parse.decimal(y_text, INPUT_SCALE, "Y")
+    let xs = trim(x_text)
+    let ys = trim(y_text)
+    let unit = pow(10, INPUT_SCALE)
+    let result = {}
+    let answer = {}
+    if mode == "of" {
+        result = decimal_of(x * y, unit * unit * 100)
+        answer = {before: xs + "% of " + ys + " is " + how(result), number: {value: result.value, scale: result.scale}, after: "."}
+    } else if mode == "is_what" {
+        if y == 0 {
+            throw("parse: Y must not be 0 (nothing is a percent of 0)")
+        }
+        result = decimal_of(x * 100, y)
+        answer = {before: xs + " is " + how(result), number: {value: result.value, scale: result.scale}, after: "% of " + ys + "."}
+    } else if mode == "change" {
+        if x == 0 {
+            throw("parse: X must not be 0 (a change from 0 has no percent)")
+        }
+        result = decimal_of((y - x) * 100, x)
+        if result.value == 0 and result.exact {
+            answer = {before: "From " + xs + " to " + ys + " is no change.", after: ""}
+        } else {
+            let size = {value: result.value, scale: result.scale}
+            let word = "% increase."
+            if result.value < 0 {
+                size = {value: 0 - result.value, scale: result.scale}
+                word = "% decrease."
+            }
+            answer = {before: "From " + xs + " to " + ys + " is " + how(result), number: size, after: word}
+        }
+    } else {
+        throw("parse: mode must be of, is_what or change, got " + str(mode))
+    }
+    return {
+        currency: "",
+        scale: 0,
+        answer_result: answer,
+        result: {value: result.value, scale: result.scale},
+        exact: result.exact,
+        table_title: "Details",
+        columns: ["item", "value"],
+        column_kinds: ["text", "decimal"],
+        rows: [["X", {value: x, scale: INPUT_SCALE}], ["Y", {value: y, scale: INPUT_SCALE}], ["Result", {value: result.value, scale: result.scale}]],
+        assumptions: ASSUMPTIONS
+    }
+}

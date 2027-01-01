@@ -28,8 +28,8 @@ h1 { font-size: 1.4rem; margin: 0 0 0.5rem; }
 .inputs { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; padding: 1rem; align-self: start; }
 .inputs label { display: block; font-weight: 600; margin: 0.75rem 0 0.25rem; }
 .inputs label:first-child { margin-top: 0; }
-.inputs input { width: 100%; font: inherit; font-size: 1.05rem; padding: 0.6rem 0.7rem; border: 1px solid #c4cad1; border-radius: 0.5rem; background: #fff; }
-.inputs input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.inputs input, .inputs select { width: 100%; font: inherit; font-size: 1.05rem; padding: 0.6rem 0.7rem; border: 1px solid #c4cad1; border-radius: 0.5rem; background: #fff; }
+.inputs input:focus, .inputs select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .inputs button { width: 100%; margin-top: 1rem; font: inherit; font-weight: 600; font-size: 1.05rem; padding: 0.75rem; border: 0; border-radius: 0.5rem; background: var(--accent); color: #fff; cursor: pointer; }
 .inputs button:disabled { opacity: 0.6; cursor: progress; }
 .engine-status { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0; }

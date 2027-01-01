@@ -1,0 +1,126 @@
+# src/app/loan_view.nova - what the loan screens (mortgage, auto loan) show
+# beyond the schedule itself: payoff time in words, a yearly table and a
+# stacked-bar chart laid out in the SVG's own coordinates.
+#
+# Extracted when the second loan page (auto loan) appeared; the first copy
+# lived in mortgage_screen.nova (CLAUDE.md "Don't generalize on N = 1").
+#
+# The chart: bar heights = value * plot height / the tallest year's total,
+# rounded half-up (money.round_half_up_whole); bar edges are rounded
+# positions of i * plot width / n, so the bars tile the plot exactly and
+# never overlap. Every number is a whole number, so no host does any
+# arithmetic to draw it.
+
+import "../core/money.nova" as money
+
+let MONTHS_PER_YEAR = 12
+
+# The chart's coordinate system (an SVG viewBox; the browser scales it).
+let CHART_WIDTH = 640
+let CHART_HEIGHT = 262
+let PLOT_LEFT = 8
+let PLOT_TOP = 12
+let PLOT_WIDTH = 624
+let PLOT_HEIGHT = 216
+# Space between bars, in the same units, when there is room for it.
+let BAR_GAP = 2
+
+# 291 -> "24 years 3 months", 12 -> "1 year", 5 -> "5 months".
+export def duration_text(months) {
+    let years = months // MONTHS_PER_YEAR
+    let rest = months % MONTHS_PER_YEAR
+    let parts = []
+    if years > 0 {
+        let unit = " years"
+        if years == 1 {
+            unit = " year"
+        }
+        append(parts, str(years) + unit)
+    }
+    if rest > 0 {
+        let unit = " months"
+        if rest == 1 {
+            unit = " month"
+        }
+        append(parts, str(rest) + unit)
+    }
+    return join(parts, " ")
+}
+
+# Schedule rows [period, payment, interest, principal, balance, regular,
+# extra, adjustment] -> yearly rows [year, interest, principal, balance].
+export def yearly_rows(table_rows) {
+    let years = []
+    let year = 0
+    let interest = 0
+    let principal = 0
+    let balance = 0
+    for r in table_rows {
+        let this_year = (r[0] - 1) // MONTHS_PER_YEAR + 1
+        if this_year != year and year > 0 {
+            append(years, [year, interest, principal, balance])
+            interest = 0
+            principal = 0
+        }
+        year = this_year
+        interest = interest + r[2]
+        principal = principal + r[3]
+        balance = r[4]
+    }
+    append(years, [year, interest, principal, balance])
+    return years
+}
+
+# Yearly rows -> stacked bars in chart coordinates. Bar i spans
+# [PLOT_LEFT + i * PLOT_WIDTH / n, PLOT_LEFT + (i + 1) * PLOT_WIDTH / n),
+# each edge rounded half-up, so the bars tile the plot exactly.
+export def chart(years) {
+    let n = len(years)
+    let peak = 0
+    for y in years {
+        if y[1] + y[2] > peak {
+            peak = y[1] + y[2]
+        }
+    }
+    let gap = BAR_GAP
+    if PLOT_WIDTH // n < 4 * BAR_GAP {
+        gap = 0
+    }
+    let bars = []
+    let labels = []
+    let base = PLOT_TOP + PLOT_HEIGHT
+    for i = 0 to n - 1 {
+        let y = years[i]
+        let left = PLOT_LEFT + money.round_half_up_whole(i * PLOT_WIDTH, n)
+        let right = PLOT_LEFT + money.round_half_up_whole((i + 1) * PLOT_WIDTH, n)
+        let lower_h = money.round_half_up_whole(y[2] * PLOT_HEIGHT, peak)
+        let total_h = money.round_half_up_whole((y[1] + y[2]) * PLOT_HEIGHT, peak)
+        append(bars, {
+            label: "Year " + str(y[0]),
+            x: left,
+            width: right - left - gap,
+            lower: {y: base - lower_h, height: lower_h, amount: y[2]},
+            upper: {y: base - total_h, height: total_h - lower_h, amount: y[1]}
+        })
+        # Year 1, every 5th year and the last; a 5th year within 2 of the
+        # last is skipped so the two labels never overlap (25 on a 26-year loan).
+        if y[0] == 1 or i == n - 1 or (y[0] % 5 == 0 and n - y[0] > 2) {
+            append(labels, {x: left + (right - left - gap) // 2, text: str(y[0])})
+        }
+    }
+    return {
+        kind: "stacked_bars",
+        title: "Principal and interest paid each year",
+        width: CHART_WIDTH,
+        height: CHART_HEIGHT,
+        plot: {left: PLOT_LEFT, top: PLOT_TOP, width: PLOT_WIDTH, height: PLOT_HEIGHT},
+        lower_name: "Principal",
+        upper_name: "Interest",
+        peak: peak,
+        axis_label: "Year",
+        label_y: base + 26,
+        bars: bars,
+        labels: labels
+    }
+}
+

@@ -22,7 +22,7 @@
   const errorBox = form.querySelector(".error");
   const button = form.querySelector("button[type=submit]");
   // In document order, which is the facade's order (web_render.render_form).
-  const fields = Array.from(form.querySelectorAll("input[data-order]"));
+  const fields = Array.from(form.querySelectorAll("[data-order]"));
   const engine = new OmniCalcEngine("engine/worker.js");
 
   function showError(text) {
@@ -31,7 +31,7 @@
   }
 
   engine.start()
-    .then(() => engine.calculate(screen, fields.map((field) => field.defaultValue)))
+    .then(() => engine.calculate(screen, fields.map((field) => field.value)))
     .then(() => {
       status.textContent = "Exact-math engine ready.";
     })
@@ -39,6 +39,10 @@
       status.textContent = "The calculator couldn't start: " + error.message;
     });
 
+  form.addEventListener("change", () => {
+    answerBox.classList.add("stale");
+    result.classList.add("stale");
+  });
   form.addEventListener("input", () => {
     answerBox.classList.add("stale");
     result.classList.add("stale");

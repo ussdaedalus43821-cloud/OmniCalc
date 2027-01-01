@@ -1,0 +1,38 @@
+# module: auto_loan_screen
+# expect: 14
+#
+# The auto loan screen. $35,000 car, $5,000 down, $8,000 trade-in, 7% sales
+# tax, 6.9% APR, 60 months: tax = 7% x 27,000 = 1,890.00; financed =
+# 35,000 + 1,890 - 5,000 - 8,000 = 23,890.00; payment = 471.9243... by
+# P r / (1 - (1 + r)^-n) in exact fractions (Python `fractions`), so 471.92.
+
+import "../../tools/check.nova" as t
+import "../../src/app/auto_loan_screen.nova" as screen
+import "../../src/app/amortization_screen.nova" as amortization
+
+let r = screen.calculate("35,000", "5,000", "8,000", "7", "6.9", "60")
+let same = amortization.calculate("23,890", "6.9", "60", "")
+t.check("sales tax on price minus trade-in", r.sales_tax, 189000)
+t.check("amount financed", r.amount_financed, 2389000)
+t.check("payment (independent reference)", r.payment, 47192)
+t.check("interest matches the amortization screen", r.total_interest, same.total_interest)
+t.check("total cost = price + tax + interest", r.answer_total.amount, 3500000 + 189000 + same.total_interest)
+t.check("the answer in words", [r.answer_payment.before, r.answer_interest.after], ["Your monthly payment is ", " in interest over 5 years."])
+t.check("5 yearly rows and bars", [len(r.rows), len(r.chart.bars)], [5, 5])
+t.check("60 monthly rows", len(r.extra_tables[0].rows), 60)
+
+let no_tax = screen.calculate("20,000", "", "", "", "0", "48")
+t.check("blank down, trade-in and tax are 0; 0% APR splits the price evenly", [no_tax.sales_tax, no_tax.payment, no_tax.total_interest], [0, 41667, 0])
+
+def covered() { screen.calculate("10,000", "10,000", "", "0", "5", "60") }
+t.check_throws("nothing left to finance is rejected", covered, "nothing to finance")
+def big_trade() { screen.calculate("10,000", "", "12,000", "7", "5", "60") }
+t.check_throws("a trade-in above the price is rejected", big_trade, "trade-in value must not be more than the vehicle price")
+def zero_price() { screen.calculate("0", "", "", "7", "5", "60") }
+t.check_throws("a zero price is rejected", zero_price, "vehicle price must be more than 0")
+def long_term() { screen.calculate("20,000", "", "", "7", "5", "121") }
+t.check_throws("terms over 120 months are rejected", long_term, "loan term in months must be 1-120")
+def bad_rate() { screen.calculate("20,000", "", "", "7", "5%", "60") }
+t.check_throws("a typed % sign is rejected with the field name", bad_rate, "interest rate \"5%\" is not a number")
+
+t.finish()

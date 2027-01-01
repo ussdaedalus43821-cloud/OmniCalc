@@ -155,6 +155,22 @@ class WebHostTest(unittest.TestCase):
             self.assertEqual(config["pages"], web_render.PAGES)
             self.assertTrue(os.path.isfile(os.path.join(out, ".nojekyll")), "GitHub Pages would drop __init__.py without it")
 
+    def test_every_page_arrives_with_its_answer_first(self):
+        for screen_key, page_name in web_render.PAGES.items():
+            with self.subTest(page=page_name):
+                page = build_web.render_page(os.path.join(WEB_DIR, "pages", page_name), screen_key)
+                self.assertNotIn("omnicalc:", page)
+                self.assertIn('data-screen="{}"'.format(screen_key), page)
+                self.assertLess(page.index('<section id="answer"'), page.index("<form"))
+                self.assertIn("<strong>", page[page.index('<section id="answer"'):page.index("<form")])
+                self.assertIn('href="{}"'.format(page_name), open(os.path.join(WEB_DIR, "pages", "index.html"), encoding="utf-8").read())
+
+    def test_a_choice_field_is_a_drop_down(self):
+        form = web_render.render_form("percentage")
+        self.assertIn('<select id="f-mode" name="mode" data-order="0">', form)
+        self.assertIn('<option value="of" selected>What is X% of Y?</option>', form)
+        self.assertIn('data-order="2"', form)
+
     def test_pages_workflow_publishes_only_after_the_parity_gate(self):
         with open(os.path.join(REPO_ROOT, ".github", "workflows", "pages.yml"), encoding="utf-8") as handle:
             workflow = handle.read()

@@ -1,0 +1,17 @@
+# module: sales_tax_screen
+# expect: 6
+
+import "../../tools/check.nova" as t
+import "../../src/app/sales_tax_screen.nova" as screen
+
+let r = screen.calculate("49.99", "7.25")
+t.check("7.25% of 49.99 = 3.624275, half-up to 3.62", r.tax, 362)
+t.check("total", r.total, 5361)
+t.check("the answer in words", [r.answer_tax, r.answer_total], [{before: "The sales tax is ", amount: 362, after: "."}, {before: "You'll pay ", amount: 5361, after: " in total."}])
+t.check("a 4-decimal rate: 7.0625% of 1,000", screen.calculate("1,000", "7.0625").tax, 7063)
+t.check("the details table", r.rows, [["Price", 4999], ["Sales tax", 362], ["Total", 5361]])
+
+def too_precise() { screen.calculate("10", "7.06255") }
+t.check_throws("a rate with more than 4 decimals is rejected", too_precise, "has more than 4 decimal places")
+
+t.finish()
