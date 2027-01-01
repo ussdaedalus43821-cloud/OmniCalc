@@ -1,0 +1,43 @@
+# module: loan_check
+# expect: 8
+#
+# The two independent loan methods against the calculator's own tvm.nova
+# payment, over rates, terms and sizes, and the statuses each reports.
+
+import "../../tools/check.nova" as t
+import "../../src/check/loan_check.nova" as loans
+import "../../src/finance/tvm.nova" as tvm
+import "../../src/core/money.nova" as money
+import "../../src/core/rates.nova" as rates
+
+def tvm_payment(principal, annual_micro, months) {
+    let monthly = rates.per_period(rates.annual(annual_micro), 12)
+    return 0 - tvm.pmt(money.make(principal, 2, "USD"), money.make(0, 2, "USD"), months, monthly).minor
+}
+
+let loans_tried = [[32000000, 65000, 360], [2389000, 69000, 60], [100, 1, 1], [10000000000000, 999999, 600], [150000, 250000, 7], [99999, 33333, 480]]
+let agree = {two: 0, three: 0}
+for l in loans_tried {
+    let expected = tvm_payment(l[0], l[1], l[2])
+    let d = 12 * rates.MICRO
+    if loans.find_payment(2, l[0], l[1], d, l[2], expected).payment == expected {
+        agree["two"] = agree.two + 1
+    }
+    # Method 3 starts from a poor guess (1 cent) and must still find it.
+    if loans.find_payment(3, l[0], l[1], d, l[2], 1).payment == expected {
+        agree["three"] = agree.three + 1
+    }
+}
+t.check("replay finds tvm's payment on all 6 loans", agree.two, 6)
+t.check("backward finds it too, from a 1-cent guess", agree.three, 6)
+t.check("replay from a far-off guess", loans.find_payment(2, 32000000, 65000, 12000000, 360, 9999999).payment, 202262)
+t.check("no interest: principal / n, half-up", [loans.find_payment(2, 100, 0, 12000000, 3, 0), loans.find_payment(3, 101, 0, 12000000, 2, 0)], [{payment: 33}, {payment: 51}])
+let replayed = loans.replay_totals(32000000, 65000, 12000000, 360, 202262, 0)
+t.check("replay totals match the mortgage example", [replayed.interest, replayed.months], [40814064, 360])
+let backward = loans.principal_totals(32000000, 65000, 12000000, 360, 202262, 0)
+t.check("principal-paid totals match replay", [backward.interest, backward.months, backward.paid], [replayed.interest, replayed.months, replayed.paid])
+let early = loans.replay_totals(32000000, 65000, 12000000, 360, 202262, 25000)
+t.check("extra payments: both totals agree", [early.interest, early.months], [loans.principal_totals(32000000, 65000, 12000000, 360, 202262, 25000).interest, loans.principal_totals(32000000, 65000, 12000000, 360, 202262, 25000).months])
+t.check("the last month of the term always settles the loan", loans.replay_totals(100000, 65000, 12000000, 3, 1, 0).months, 3)
+
+t.finish()

@@ -1,0 +1,125 @@
+"""The self-check as the hosts use it (src/host/app.py, web_render, web_bridge).
+
+- No false alarms: random everyday inputs on all five website calculators
+  all come back "verified".
+- What each outcome shows: a mark, a warning with the majority answer, or no
+  number at all; a report link that only opens a prefilled GitHub issue; and
+  a log that is written only on this computer.
+"""
+import json
+import os
+import random
+import sys
+import tempfile
+import unittest
+from urllib.parse import parse_qs, urlparse
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from src.host import app, web_bridge, web_render  # noqa: E402
+
+
+def money(rng, low, high):
+    cents = rng.randint(low, high)
+    return "{}.{:02d}".format(cents // 100, cents % 100)
+
+
+def random_inputs(rng, screen):
+    if screen == "mortgage":
+        price = rng.randint(5000000, 200000000)
+        return [money(rng, price, price), money(rng, 0, price // 2), str(rng.randint(0, 150000) / 10000),
+                str(rng.randint(1, 40)), rng.choice(["", "0", money(rng, 1, 50000)])]
+    if screen == "auto_loan":
+        price = rng.randint(500000, 10000000)
+        return [money(rng, price, price), rng.choice(["", money(rng, 0, price // 4)]), rng.choice(["", money(rng, 0, price // 4)]),
+                str(rng.randint(0, 100000) / 10000), str(rng.randint(0, 250000) / 10000), str(rng.randint(1, 120))]
+    if screen == "tip":
+        return [money(rng, 1, 5000000), str(rng.randint(0, 300000) / 10000), str(rng.randint(1, 100))]
+    if screen == "sales_tax":
+        return [money(rng, 0, 100000000), str(rng.randint(0, 150000) / 10000)]
+    mode = rng.choice(["of", "is_what", "change"])
+    return [mode, str(rng.randint(-10 ** 9, 10 ** 9) / 1000), str(rng.choice([1, -1]) * rng.randint(1, 10 ** 9) / 1000)]
+
+
+class SelfCheckTest(unittest.TestCase):
+    def test_random_everyday_inputs_all_verify(self):
+        rng = random.Random(20270101)
+        counts = {}
+        for screen in app.SELF_CHECK_FIELDS:
+            for _ in range(12):
+                inputs = random_inputs(rng, screen)
+                try:
+                    result = app.calculate(screen, *inputs)
+                except app.CalculationError:
+                    continue
+                check = app.self_check(screen, inputs, result)
+                self.assertEqual(check["status"], "verified", "{} {}: {}".format(screen, inputs, check["methods"]))
+                counts[screen] = counts.get(screen, 0) + 1
+        self.assertEqual(set(counts), set(app.SELF_CHECK_FIELDS))
+
+    def test_each_outcome_shows_the_right_thing(self):
+        inputs = app.default_inputs("mortgage")
+        result = app.calculate("mortgage", *inputs)
+        verified = web_render.render_result("mortgage", result, app.self_check("mortgage", inputs, result), inputs)
+        self.assertIn("Checked three independent ways", verified["answer"])
+        self.assertIn("$2,022.62", verified["answer"])
+        self.assertNotIn("Report this problem", verified["answer"])
+
+        kept = web_render.render_result("mortgage", result, app.self_check("mortgage", inputs, result, [3]), inputs)
+        self.assertIn("the third, a backward check, got a different result", kept["answer"])
+        self.assertIn("$2,022.62", kept["answer"])
+        self.assertIn("Report this problem", kept["answer"])
+        self.assertTrue(kept["details"])
+
+        outvoted = web_render.render_result("mortgage", result, app.self_check("mortgage", inputs, result, [1]), inputs)
+        self.assertIn("the third, the calculator&#x27;s formula", outvoted["answer"])
+        self.assertIn("<dd>$2,022.62</dd>", outvoted["answer"])
+        self.assertEqual(outvoted["details"], "", "the outvoted result's tables and chart are not shown")
+
+        failed = web_render.render_result("mortgage", result, app.self_check("mortgage", inputs, result, [1, 2]), inputs)
+        self.assertIn("failed its self-check", failed["answer"])
+        self.assertNotIn("$", failed["answer"].split("Report this problem")[0])
+        self.assertEqual(failed["details"], "")
+
+    def test_the_report_link_only_opens_a_prefilled_issue(self):
+        inputs = app.default_inputs("tip")
+        result = app.calculate("tip", *inputs)
+        check = app.self_check("tip", inputs, result, [2])
+        url = urlparse(app.report_url("tip", inputs, check))
+        self.assertEqual((url.scheme, url.netloc, url.path), ("https", "github.com", "/ussdaedalus43821-cloud/OmniCalc/issues/new"))
+        query = parse_qs(url.query)
+        self.assertEqual(query["title"], ["Self-check majority: Tip"])
+        body = query["body"][0]
+        for text in ("Calculator: Tip", "- Bill: \"87.45\"", "- replay: ", "\"tip\": 1576", "Nothing was sent until you submitted"):
+            self.assertIn(text, body)
+
+    def test_the_log_stays_on_this_computer(self):
+        inputs = app.default_inputs("sales_tax")
+        result = app.calculate("sales_tax", *inputs)
+        with tempfile.TemporaryDirectory() as scratch:
+            path = os.path.join(scratch, "logs", "self-check.log")
+            self.assertIsNone(app.log_self_check("sales_tax", inputs, app.self_check("sales_tax", inputs, result), path))
+            self.assertFalse(os.path.exists(path))
+            self.assertEqual(app.log_self_check("sales_tax", inputs, app.self_check("sales_tax", inputs, result, [1, 2]), path), path)
+            with open(path, encoding="utf-8") as handle:
+                record = json.loads(handle.readline())
+        self.assertEqual((record["screen"], record["status"], record["inputs"]), ("sales_tax", "failed", inputs))
+        self.assertEqual(len(record["methods"]), 3)
+
+    def test_a_page_answer_carries_the_check_as_text_only(self):
+        page = json.loads(web_bridge.calculate_page_json("percentage", json.dumps(["of", "15", "80"])))
+        self.assertEqual(page["check_status"], "verified")
+        self.assertNotIn("check", page)
+        self.assertIsInstance(page["check_log"], str)
+        self.assertIn("Checked three independent ways", page["html"]["answer"])
+        full = json.loads(web_bridge.calculate_json("percentage", json.dumps(["of", "15", "80"])))
+        self.assertEqual(full["check"]["status"], "verified")
+
+    def test_screens_without_a_self_check_are_unchanged(self):
+        inputs = app.default_inputs("savings")
+        self.assertIsNone(app.self_check("savings", inputs, app.calculate("savings", *inputs)))
+
+
+if __name__ == "__main__":
+    unittest.main()

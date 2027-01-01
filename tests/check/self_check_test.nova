@@ -1,0 +1,92 @@
+# module: self_check
+# expect: 22
+#
+# The 2-of-3 self-check: every website calculator verifies on typical and
+# edge inputs, and breaking each method in turn (faults) gives the right
+# vote: one broken -> majority without it, two broken -> failed.
+
+import "../../tools/check.nova" as t
+import "../../src/check/self_check.nova" as sc
+import "../../src/app/mortgage_screen.nova" as mortgage
+import "../../src/app/auto_loan_screen.nova" as auto_loan
+import "../../src/app/tip_screen.nova" as tip
+import "../../src/app/sales_tax_screen.nova" as sales_tax
+import "../../src/app/percentage_screen.nova" as percentage
+
+def run(screen, typed, faults) {
+    let result = {}
+    if screen == "mortgage" {
+        result = mortgage.calculate(typed[0], typed[1], typed[2], typed[3], typed[4])
+    } else if screen == "auto_loan" {
+        result = auto_loan.calculate(typed[0], typed[1], typed[2], typed[3], typed[4], typed[5])
+    } else if screen == "tip" {
+        result = tip.calculate(typed[0], typed[1], typed[2])
+    } else if screen == "sales_tax" {
+        result = sales_tax.calculate(typed[0], typed[1])
+    } else {
+        result = percentage.calculate(typed[0], typed[1], typed[2])
+    }
+    return sc.verify(screen, typed, result, faults)
+}
+
+let cases = [
+    ["mortgage", ["400,000.00", "80,000.00", "6.5", "30", "0.00"]],
+    ["mortgage", ["400,000", "80,000", "6.5", "30", "250"]],
+    ["mortgage", ["250,000", "0", "0", "15", ""]],
+    ["auto_loan", ["35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60"]],
+    ["auto_loan", ["12,000", "", "", "0", "0.0001", "1"]],
+    ["tip", ["87.45", "18", "4"]],
+    ["tip", ["0.01", "50", "100"]],
+    ["sales_tax", ["49.99", "7.25"]],
+    ["percentage", ["change", "-10", "-5"]],
+    ["percentage", ["is_what", "1", "300000000"]]
+]
+let statuses = []
+for c in cases {
+    append(statuses, run(c[0], c[1], []).status)
+}
+t.check("all 10 cases verify three ways", statuses, ["verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified"])
+
+let verified = run("tip", ["87.45", "18", "4"], [])
+t.check("a verified tip: the agreed numbers", verified.answer, {tip: 1574, total: 10319, shares: [2579, 2580, 2580, 2580]})
+t.check("a verified result lists all three as agreeing", [verified.agreeing, verified.outvoted, verified.method_names], [[1, 2, 3], 0, ["formula", "replay", "backward"]])
+
+# Break each method in turn, on each calculator: the other two win.
+for screen_case in [cases[0], cases[3], cases[5], cases[7], cases[8]] {
+    let broken = []
+    for m in [1, 2, 3] {
+        let outcome = run(screen_case[0], screen_case[1], [m])
+        append(broken, [outcome.status, outcome.outvoted])
+    }
+    t.check(screen_case[0] + ": breaking each method gives a majority without it", broken, [["majority", 1], ["majority", 2], ["majority", 3]])
+}
+let outvoted_formula = run("mortgage", cases[0][1], [1])
+t.check("when the formula is outvoted, the answer is the other two's", outvoted_formula.answer.payment, 202262)
+t.check("the outvoted formula's broken number is kept for the report", outvoted_formula.methods[0].payment, 202263)
+
+for screen_case in [cases[0], cases[3], cases[5], cases[7], cases[8]] {
+    let failed = []
+    for pair in [[1, 2], [1, 3], [2, 3]] {
+        append(failed, run(screen_case[0], screen_case[1], pair).status)
+    }
+    t.check(screen_case[0] + ": breaking any two methods fails the check", failed, ["failed", "failed", "failed"])
+}
+let all_broken = run("sales_tax", cases[7][1], [1, 2, 3])
+t.check("breaking all three fails with no answer", [all_broken.status, all_broken.answer], ["failed", {}])
+
+# The vote itself.
+t.check("vote: a method that errs agrees with nothing", sc.vote([{a: 1}, {error: "x"}, {a: 1}]), {status: "majority", answer: {a: 1}, agreeing: [1, 3], outvoted: 2})
+t.check("vote: two errors fail", sc.vote([{a: 1}, {error: "x"}, {error: "x"}]).status, "failed")
+t.check("vote: three different answers fail", sc.vote([{a: 1}, {a: 2}, {a: 3}]).status, "failed")
+t.check("vote: methods 2 and 3 outvote the formula", sc.vote([{a: 9}, {a: 1}, {a: 1}]), {status: "majority", answer: {a: 1}, agreeing: [2, 3], outvoted: 1})
+
+# A wrong row in the shown schedule fails method 3's audit, so it dissents.
+let shown = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
+shown.extra_tables[0].rows[10][2] = shown.extra_tables[0].rows[10][2] + 1
+let audited = sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], shown, [])
+t.check("one wrong cent in month 11's interest: the audit dissents", [audited.status, audited.outvoted, audited.methods[2]], ["majority", 3, {error: "audit: month 11 shows interest 171729, not 171728"}])
+let yearly = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
+yearly.rows[4][1] = yearly.rows[4][1] + 1
+t.check("a yearly row that doesn't add up: the audit dissents", sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], yearly, []).methods[2], {error: "audit: the yearly table doesn't add up to the monthly one"})
+
+t.finish()

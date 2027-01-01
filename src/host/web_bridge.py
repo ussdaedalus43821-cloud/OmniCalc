@@ -11,8 +11,12 @@ JavaScript calls (web/engine/engine-core.js):
     boot()                          -> JSON: {novalang, screens}
     calculate_json(key, inputs)     -> JSON: {ok: true, result, html: {answer, details}, ms}
                                        or {ok: false, error, ms}
-    calculate_page_json(key, inputs) -> JSON: {ok: true, html: {answer, details}, ms}
-                                       or {ok: false, error, ms}
+    calculate_page_json(key, inputs) -> JSON: {ok: true, html: {answer, details}, ms,
+                                       check_status, check_log} or {ok: false, error, ms}
+A screen with a self-check (app.self_check) also carries `check` (the vote
+and the three methods' results), check_status, and check_log: a JSON text the
+page writes to the browser console when a check isn't verified. Nothing is
+sent anywhere.
 A page only shows the HTML, so calculate_page_json leaves the numbers out:
 JavaScript can't hold an integer past 2^53 exactly, and engine-core refuses
 one rather than round it, so a page answer with a big number (a 17-digit
@@ -81,8 +85,16 @@ def calculate_json(screen_key, inputs_json):
         return json.dumps({"ok": False, "error": str(error), "ms": "{:.1f}".format(app.elapsed_ms(start))})
     ms = "{:.1f}".format(app.elapsed_ms(start))
     answer = {"ok": True, "result": result, "ms": ms}
+    check = app.self_check(screen_key, inputs, result)
+    if check is not None:
+        answer["check"] = check
+        # For the page's console log (on the visitor's device only): text, so
+        # no number passes through JavaScript.
+        answer["check_status"] = check["status"]
+        answer["check_log"] = json.dumps({"screen": screen_key, "inputs": inputs, "status": check["status"],
+                                          "methods": check["methods"], "method_names": check["method_names"]}, sort_keys=True)
     if screen_key in web_render.PAGES:
-        answer["html"] = web_render.render_result(screen_key, result)
+        answer["html"] = web_render.render_result(screen_key, result, check, inputs)
     return json.dumps(answer)
 
 
@@ -91,4 +103,5 @@ def calculate_page_json(screen_key, inputs_json):
     numbers, only its HTML (and an error or the time)."""
     answer = json.loads(calculate_json(screen_key, inputs_json))
     answer.pop("result", None)
+    answer.pop("check", None)
     return json.dumps(answer)

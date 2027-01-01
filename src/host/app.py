@@ -289,6 +289,119 @@ def load_engine(screen_key, fresh=False):
     return _engines[screen_key][0]
 
 
+# ---- the 2-of-3 self-check (src/check/self_check.nova) ----
+# Each checked screen's answer is worked out three independent ways and put
+# to a vote: "verified", "majority" or "failed". The numbers each method
+# reaches are listed here for showing a majority answer and for a report:
+# (key, label, kind), kinds as in SCREENS plus "months" and "money_list".
+SELF_CHECK_FACADE = os.path.join("src", "check", "self_check.nova")
+SELF_CHECK_FIELDS = {
+    "mortgage": [("payment", "Monthly payment", "money"), ("interest", "Total interest", "money"),
+                 ("months", "Paid off in", "months"), ("saved_interest", "Interest saved by extra payments", "money"),
+                 ("saved_months", "Paid off sooner by", "months")],
+    "auto_loan": [("payment", "Monthly payment", "money"), ("tax", "Sales tax", "money"),
+                  ("financed", "Amount financed", "money"), ("interest", "Total interest", "money"),
+                  ("months", "Paid off in", "months"), ("total_cost", "Total cost", "money")],
+    "tip": [("tip", "Tip", "money"), ("total", "Total", "money"), ("shares", "Each person pays", "money_list")],
+    "sales_tax": [("tax", "Sales tax", "money"), ("total", "Total", "money")],
+    "percentage": [("value", "Result", "scaled"), ("exact", "Exact", "text"), ("direction", "Direction", "text")],
+}
+METHOD_DESCRIPTIONS = {1: "the calculator's formula", 2: "a step-by-step replay", 3: "a backward check"}
+SELF_CHECK_LOG = os.path.join(os.path.expanduser("~"), ".omnicalc", "self-check.log")
+REPORT_URL = "https://github.com/ussdaedalus43821-cloud/OmniCalc/issues/new"
+
+
+def self_check(screen_key, inputs, result, faults=()):
+    """The 2-of-3 self-check of a result: {status, answer, agreeing, outvoted,
+    methods, method_names}, or None for a screen without one. A checker that
+    throws is a failed check (no number is shown), never a crash."""
+    if screen_key not in SELF_CHECK_FIELDS:
+        return None
+    if "__self_check__" not in _engines:
+        nova_runtime.assert_pinned()
+        novalang = nova_runtime.load_novalang()
+        nova = novalang.Nova()
+        nova.load_file(os.path.join(REPO_ROOT, SELF_CHECK_FACADE))
+        _engines["__self_check__"] = (nova, novalang.NovaLangError)
+    nova, error_type = _engines["__self_check__"]
+    try:
+        return nova.call("verify", screen_key, list(inputs), result, list(faults))
+    except error_type as error:
+        return {"status": "failed", "answer": {}, "agreeing": [], "outvoted": 0,
+                "methods": [{"error": str(error)}], "method_names": ["self-check"]}
+
+
+def check_lines(screen_key, answer, scale, money=None):
+    """The answer the self-check's majority agreed on, as (label, text) lines.
+    money formats a money amount (default: format_minor at `scale`)."""
+    if money is None:
+        def money(minor):
+            return format_minor(minor, scale)
+    lines = []
+    for key, label, kind in SELF_CHECK_FIELDS[screen_key]:
+        if key not in answer:
+            continue
+        if kind == "money":
+            lines.append((label, money(answer[key])))
+        elif kind == "months":
+            lines.append((label, "{} months".format(answer[key])))
+        elif kind == "money_list":
+            lines.append((label, ", ".join(money(item) for item in answer[key])))
+        elif kind == "scaled":
+            lines.append((label, format_minor(answer[key], answer["scale"])))
+        elif answer[key] is True or answer[key] is False:
+            lines.append((label, "yes" if answer[key] else "no"))
+        elif answer[key] != "":
+            lines.append((label, str(answer[key])))
+    return lines
+
+
+def check_summary(check):
+    """One plain sentence on how the self-check came out."""
+    if check["status"] == "verified":
+        return "Checked three independent ways: all three agree."
+    if check["status"] == "majority":
+        return ("Two of three independent checks agree on this answer; the third, {}, got a different result. "
+                "The answer shown is the one two agree on.").format(METHOD_DESCRIPTIONS[check["outvoted"]])
+    return "This result failed its self-check: the three independent methods don't agree, so no number is shown."
+
+
+def report_url(screen_key, inputs, check):
+    """A prefilled GitHub "new issue" link for a self-check problem: the
+    calculator, the inputs and the three results. Opening it sends nothing;
+    the visitor reviews it on GitHub and chooses whether to submit."""
+    from urllib.parse import urlencode
+    screen = SCREENS_BY_KEY[screen_key]
+    lines = ["Calculator: {}".format(screen["title"]), "Self-check: {}".format(check["status"]), "", "Inputs:"]
+    for field, value in zip(screen["fields"], inputs):
+        lines.append("- {}: {}".format(field[1], json.dumps(value)))
+    lines.extend(["", "Results of the three methods:"])
+    for name, method in zip(check.get("method_names", []), check.get("methods", [])):
+        lines.append("- {}: {}".format(name, json.dumps(method, sort_keys=True)))
+    lines.extend(["", "(Filled in by OmniCalc's self-check. Nothing was sent until you submitted this issue.)"])
+    title = "Self-check {}: {}".format(check["status"], screen["title"])
+    return "{}?{}".format(REPORT_URL, urlencode({"title": title, "body": "\n".join(lines)}))
+
+
+def log_self_check(screen_key, inputs, check, path=None):
+    """Append a check that wasn't verified to a log file on this computer
+    (never sent anywhere). Returns the file's path, or None when nothing was
+    written (a verified result, or the file can't be written)."""
+    if check is None or check["status"] == "verified":
+        return None
+    target = path or SELF_CHECK_LOG
+    record = {"time": datetime.datetime.now().isoformat(timespec="seconds"), "screen": screen_key,
+              "inputs": list(inputs), "status": check["status"], "methods": check.get("methods", []),
+              "method_names": check.get("method_names", [])}
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+    except OSError:
+        return None
+    return target
+
+
 def calculate(screen_key, *inputs):
     """A screen's input boxes as typed -> its facade's result (ints, scales, strings)."""
     nova = load_engine(screen_key)
@@ -466,6 +579,12 @@ def build_tab(notebook, screen, debug, tk, ttk, filedialog):
         labels.append(value_label)
     timing_label = ttk.Label(summary, text="")
     timing_label.grid(row=1, column=0, sticky="w", padx=6)
+    # The self-check's outcome, and a report button when it isn't verified.
+    check_row = ttk.Frame(frame, padding=(10, 0))
+    check_row.pack(fill="x")
+    check_label = ttk.Label(check_row, text="", wraplength=760, justify="left")
+    check_label.pack(side="left", fill="x", expand=True)
+    report_button = ttk.Button(check_row, text="Report this problem")
 
     table_frame = ttk.Frame(frame, padding=10)
     table_frame.pack(fill="both", expand=True)
@@ -492,10 +611,22 @@ def build_tab(notebook, screen, debug, tk, ttk, filedialog):
 
     def on_calculate():
         start = time.perf_counter()
+        typed = [read() for read in readers]
         try:
-            result = calculate(screen["key"], *(read() for read in readers))
+            result = calculate(screen["key"], *typed)
         except CalculationError as error:
             error_label.config(text=str(error))
+            return
+        check = self_check(screen["key"], typed, result)
+        show_check(typed, check)
+        if check is not None and (check["status"] == "failed" or check["outvoted"] == 1):
+            # The calculator's own numbers lost the vote: show none of them.
+            state["result"] = None
+            for value_label, (key, label, kind) in zip(labels, screen["summary"]):
+                value_label.config(text=label + ": -")
+            table.delete(*table.get_children())
+            for view in extra_tables:
+                view.delete(*view.get_children())
             return
         calc_ms = elapsed_ms(start)
         error_label.config(text="")
@@ -519,6 +650,25 @@ def build_tab(notebook, screen, debug, tk, ttk, filedialog):
         timing_label.config(text="{:.0f} ms".format(total_ms) if debug else "")
         if debug:
             print("{}: {:.1f} ms in NovaLang, {:.1f} ms with drawing (budget {} ms)".format(screen["key"], calc_ms, total_ms, BUDGET_MS), file=sys.stderr)
+
+    def show_check(typed, check):
+        report_button.pack_forget()
+        if check is None:
+            check_label.config(text="", foreground="")
+            return
+        text = check_summary(check)
+        if check["status"] == "majority" and check["outvoted"] == 1:
+            text = text + " " + "; ".join("{}: {}".format(label, value) for label, value in check_lines(screen["key"], check["answer"], 2))
+        if check["status"] == "verified":
+            check_label.config(text="\u2713 " + text, foreground="#1e7d32")
+            return
+        logged = log_self_check(screen["key"], typed, check)
+        if logged:
+            text = text + " (Logged on this computer: " + logged + ")"
+        check_label.config(text=text, foreground="#b00020")
+        url = report_url(screen["key"], typed, check)
+        report_button.config(command=lambda: __import__("webbrowser").open(url))
+        report_button.pack(side="right")
 
     def on_export():
         if state["result"] is None:

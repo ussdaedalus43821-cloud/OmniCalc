@@ -147,9 +147,35 @@ def render_details(screen_key, result):
     return "".join(parts)
 
 
-def render_result(screen_key, result):
-    """Both parts of a result, as the page fills them in: {answer, details}."""
-    return {"answer": render_answer(screen_key, result), "details": render_details(screen_key, result)}
+def report_html(screen_key, inputs, check):
+    return ("<p class=\"report\"><a href=\"{}\" target=\"_blank\" rel=\"noopener\">Report this problem</a> "
+            "<span>Opens a GitHub issue with the calculator, your inputs and the three results filled in, for you to "
+            "review. Nothing is sent unless you submit it there.</span></p>").format(esc(app.report_url(screen_key, inputs, check)))
+
+
+def render_result(screen_key, result, check=None, inputs=None):
+    """Both parts of a result, as the page fills them in: {answer, details}.
+
+    With a self-check (app.self_check): "verified" adds a small mark under the
+    answer; "majority" adds a warning and a report link, and when the
+    calculator's own result was the one outvoted, shows only the answer the
+    other two agree on (its tables and chart came from the outvoted result);
+    "failed" shows no number at all, only the error and a report link."""
+    if check is None:
+        return {"answer": render_answer(screen_key, result), "details": render_details(screen_key, result)}
+    summary = esc(app.check_summary(check))
+    if check["status"] == "verified":
+        mark = "<p class=\"check check-ok\"><span aria-hidden=\"true\">&#10003;</span> {}</p>".format(summary)
+        return {"answer": "".join([render_answer(screen_key, result), mark]), "details": render_details(screen_key, result)}
+    warning = "<div class=\"check check-{}\" role=\"alert\"><p>{}</p>{}</div>".format(
+        esc(check["status"]), summary, report_html(screen_key, inputs, check))
+    if check["status"] == "majority" and check["outvoted"] != 1:
+        return {"answer": "".join([render_answer(screen_key, result), warning]), "details": render_details(screen_key, result)}
+    if check["status"] == "majority":
+        lines = app.check_lines(screen_key, check["answer"], result["scale"], lambda minor: money_text(minor, result))
+        items = "".join("<div><dt>{}</dt><dd>{}</dd></div>".format(esc(label), esc(text)) for label, text in lines)
+        return {"answer": "".join(["<dl class=\"facts\">", items, "</dl>", warning]), "details": ""}
+    return {"answer": warning, "details": ""}
 
 
 def render_form(screen_key):

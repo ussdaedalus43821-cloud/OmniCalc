@@ -1,0 +1,419 @@
+# src/check/self_check.nova - every website calculator's answer, worked out
+# three independent ways and put to a 2-of-3 vote (Sean, 2027-01-01).
+#
+#   method 1, formula  - the calculator's own result (src/app/*_screen.nova)
+#   method 2, replay   - replays the arithmetic step by step
+#   method 3, backward - solves back from the result, or audits it
+#
+# All three are exact integer math with no float tolerances, and methods 2
+# and 3 share no formula code with the calculator or with each other (each
+# has its own copy of the half-up rule). They do share the input parsing
+# (src/app/parse_helpers.nova, src/core/parse.nova), which has its own tests.
+#
+# The vote compares each method's headline numbers, exactly:
+#   all 3 agree -> "verified": the answer is shown with a small mark;
+#   2 agree     -> "majority": the majority answer is shown with a warning,
+#                  and the hosts log the inputs and all three results on the
+#                  visitor's own device only;
+#   none agree  -> "failed": no number is shown, only an error.
+# A method that can't reach an answer ({error}) agrees with nothing.
+#
+# verify(screen, inputs, result, faults): `faults` lists method numbers to
+# break on purpose (method m adds m to its first number). Hosts pass [];
+# tests use it to break each method in turn.
+
+import "./loan_check.nova" as loans
+import "../app/parse_helpers.nova" as inputs
+import "../core/parse.nova" as parse
+import "../core/rates.nova" as rates
+
+let MICRO = rates.MICRO
+let METHOD_NAMES = ["formula", "replay", "backward"]
+
+export let SCREENS = ["mortgage", "auto_loan", "tip", "sales_tax", "percentage"]
+
+def blank_is_zero(text) {
+    if trim(text) == "" {
+        return "0"
+    }
+    return text
+}
+
+def half_up_2(numerator, denominator) {
+    let q = numerator // denominator
+    if 2 * (numerator - q * denominator) >= denominator {
+        return q + 1
+    }
+    return q
+}
+
+def half_up_3(numerator, denominator) {
+    return (2 * numerator + denominator) // (2 * denominator)
+}
+
+def ceil_div(numerator, denominator) {
+    return 0 - ((0 - numerator) // denominator)
+}
+
+# ================================================================ loans
+
+def loan_terms(rate, months) {
+    return {k: rate.num, d: rate.den * MICRO, n: months}
+}
+
+# Methods 2 and 3 for a level-payment loan: {payment, interest, months} of
+# the schedule with `extra` a month, plus the plain schedule when extra > 0.
+def loan_method(method, principal, terms, extra, guess, shown) {
+    let found = loans.find_payment(method, principal, terms.k, terms.d, terms.n, guess)
+    if "error" in found {
+        return found
+    }
+    let main = {}
+    let plain = {}
+    if method == 2 {
+        main = loans.replay_totals(principal, terms.k, terms.d, terms.n, found.payment, extra)
+        if extra > 0 {
+            plain = loans.replay_totals(principal, terms.k, terms.d, terms.n, found.payment, 0)
+        }
+    } else {
+        main = loans.audit(principal, terms.k, terms.d, terms.n, found.payment, extra, shown.monthly, shown.yearly, shown.extra_at, shown.adjustment_at)
+        if extra > 0 {
+            plain = loans.principal_totals(principal, terms.k, terms.d, terms.n, found.payment, 0)
+        }
+    }
+    if "error" in main {
+        return main
+    }
+    if "error" in plain {
+        return plain
+    }
+    let saved = {interest: 0, months: 0}
+    if extra > 0 {
+        saved = {interest: plain.interest - main.interest, months: plain.months - main.months}
+    }
+    return {payment: found.payment, interest: main.interest, months: main.months, saved: saved}
+}
+
+def mortgage_methods(typed, result) {
+    let price = inputs.limited_amount(typed[0], "home price")
+    let down = inputs.limited_amount(blank_is_zero(typed[1]), "down payment")
+    let monthly = inputs.limited_monthly_rate(typed[2], "interest rate")
+    let years = inputs.count(typed[3], "loan term in years", 1, 50)
+    let extra = inputs.limited_amount(blank_is_zero(typed[4]), "extra payment per month")
+    let principal = price.minor - down.minor
+    let terms = loan_terms(monthly, years * 12)
+    let shown = {monthly: result.extra_tables[0].rows, yearly: result.rows, extra_at: 5, adjustment_at: 6}
+    let methods = [{
+        payment: result.payment,
+        saved_interest: result.saving_interest,
+        interest: result.total_interest,
+        months: result.payoff_period,
+        saved_months: result.saving_months
+    }]
+    for method in [2, 3] {
+        let m = loan_method(method, principal, terms, extra.minor, result.payment, shown)
+        if "error" in m {
+            append(methods, m)
+        } else {
+            append(methods, {payment: m.payment, saved_interest: m.saved.interest, interest: m.interest, months: m.months, saved_months: m.saved.months})
+        }
+    }
+    return methods
+}
+
+def auto_loan_methods(typed, result) {
+    let price = inputs.limited_amount(typed[0], "vehicle price")
+    let down = inputs.limited_amount(blank_is_zero(typed[1]), "down payment")
+    let trade = inputs.limited_amount(blank_is_zero(typed[2]), "trade-in value")
+    let tax_micro = inputs.limited_percent_micro(blank_is_zero(typed[3]), "sales tax rate")
+    let monthly = inputs.limited_monthly_rate(typed[4], "interest rate")
+    let months = inputs.count(typed[5], "loan term in months", 1, 120)
+    let terms = loan_terms(monthly, months)
+    let shown = {monthly: result.extra_tables[0].rows, yearly: result.rows, extra_at: -1, adjustment_at: 5}
+    let methods = [{
+        payment: result.payment,
+        tax: result.sales_tax,
+        financed: result.amount_financed,
+        interest: result.total_interest,
+        months: result.payoff_period,
+        total_cost: result.answer_total.amount
+    }]
+    for method in [2, 3] {
+        let tax = 0
+        if method == 2 {
+            tax = half_up_2((price.minor - trade.minor) * tax_micro, MICRO)
+        } else {
+            tax = half_up_3((price.minor - trade.minor) * tax_micro, MICRO)
+        }
+        let financed = price.minor + tax - down.minor - trade.minor
+        let m = loan_method(method, financed, terms, 0, result.payment, shown)
+        if "error" in m {
+            append(methods, m)
+        } else {
+            append(methods, {payment: m.payment, tax: tax, financed: financed, interest: m.interest, months: m.months, total_cost: price.minor + tax + m.interest})
+        }
+    }
+    return methods
+}
+
+# ================================================================ tip, tax
+
+def sorted_ascending(items) {
+    let out = []
+    for v in items {
+        append(out, v)
+        let j = len(out) - 1
+        while j > 0 and out[j] < out[j - 1] {
+            let held = out[j]
+            out[j] = out[j - 1]
+            out[j - 1] = held
+            j = j - 1
+        }
+    }
+    return out
+}
+
+def tip_methods(typed, result) {
+    let bill = inputs.limited_amount(typed[0], "bill")
+    let tip_micro = inputs.limited_percent_micro(typed[1], "tip")
+    let people = inputs.count(typed[2], "number of people", 1, 100)
+    let shown = []
+    for row in result.rows {
+        append(shown, row[1])
+    }
+    let methods = [{tip: result.tip, total: result.total, shares: shown}]
+    # Method 2: person i pays the cents between i/N and (i-1)/N of the total.
+    let tip2 = half_up_2(bill.minor * tip_micro, MICRO)
+    let total2 = bill.minor + tip2
+    let shares2 = []
+    for i = 1 to people {
+        append(shares2, (total2 * i) // people - (total2 * (i - 1)) // people)
+    }
+    append(methods, {tip: tip2, total: total2, shares: sorted_ascending(shares2)})
+    # Method 3: the largest share rounds the split up; count who pays it.
+    let tip3 = half_up_3(bill.minor * tip_micro, MICRO)
+    let total3 = bill.minor + tip3
+    let high = ceil_div(total3, people)
+    let at_high = total3 - people * (high - 1)
+    let shares3 = []
+    for i = 1 to people {
+        if i <= people - at_high {
+            append(shares3, high - 1)
+        } else {
+            append(shares3, high)
+        }
+    }
+    append(methods, {tip: tip3, total: total3, shares: shares3})
+    return methods
+}
+
+def sales_tax_methods(typed, result) {
+    let price = inputs.limited_amount(typed[0], "price")
+    let rate_micro = inputs.limited_percent_micro(typed[1], "sales tax rate")
+    let tax2 = half_up_2(price.minor * rate_micro, MICRO)
+    let tax3 = half_up_3(price.minor * rate_micro, MICRO)
+    return [{tax: result.tax, total: result.total}, {tax: tax2, total: price.minor + tax2}, {tax: tax3, total: price.minor + tax3}]
+}
+
+# ================================================================ percentage
+
+let SIGNIFICANT = 6
+let MAX_SCALE = 6
+
+# The answer as top / bottom (bottom > 0) and its direction, by mode.
+def percentage_fraction(typed) {
+    let x = parse.decimal(typed[1], 6, "X")
+    let y = parse.decimal(typed[2], 6, "Y")
+    let unit = 1000000
+    if typed[0] == "of" {
+        return {top: x * y, bottom: unit * unit * 100, direction: ""}
+    }
+    if typed[0] == "is_what" {
+        if y < 0 {
+            return {top: 0 - x * 100, bottom: 0 - y, direction: ""}
+        }
+        return {top: x * 100, bottom: y, direction: ""}
+    }
+    let direction = "none"
+    if y > x {
+        direction = "increase"
+    } else if y < x {
+        direction = "decrease"
+    }
+    return {top: (y - x) * 100, bottom: abs(x), direction: direction}
+}
+
+# Method 2: long division, digit by digit.
+def percentage_long_division(f) {
+    let negative = f.top < 0
+    let remainder = abs(f.top) % f.bottom
+    let value = abs(f.top) // f.bottom
+    let scale = 0
+    let first_nonzero = {at: -1}
+    if value > 0 {
+        first_nonzero["at"] = 0
+    }
+    let answer = {}
+    while true {
+        if remainder == 0 {
+            answer = {value: value, scale: scale, exact: true}
+            break
+        }
+        # Enough digits? 6 decimals, or 6 significant digits when those are all 0.
+        let enough = scale >= MAX_SCALE and (value > 0 or first_nonzero.at >= 0)
+        if first_nonzero.at > 0 {
+            enough = scale >= MAX_SCALE and scale >= first_nonzero.at + SIGNIFICANT - 1
+        }
+        if enough {
+            let next_digit = (remainder * 10) // f.bottom
+            if next_digit >= 5 {
+                value = value + 1
+            }
+            answer = {value: value, scale: scale, exact: false}
+            break
+        }
+        remainder = remainder * 10
+        let digit = remainder // f.bottom
+        remainder = remainder % f.bottom
+        value = value * 10 + digit
+        scale = scale + 1
+        if digit > 0 and first_nonzero.at < 0 {
+            first_nonzero["at"] = scale
+        }
+    }
+    if negative {
+        answer["value"] = 0 - answer.value
+    }
+    answer["direction"] = f.direction
+    return answer
+}
+
+def gcd(a, b) {
+    let x = abs(a)
+    let y = abs(b)
+    while y != 0 {
+        let r = x % y
+        x = y
+        y = r
+    }
+    return x
+}
+
+def signed_half_up(numerator, denominator) {
+    if numerator < 0 {
+        return 0 - half_up_3(0 - numerator, denominator)
+    }
+    return half_up_3(numerator, denominator)
+}
+
+# Method 3: a fraction in lowest terms ends after t decimals exactly when
+# its denominator is 2^a 5^b, with t = max(a, b).
+def percentage_by_factors(f) {
+    let g = gcd(f.top, f.bottom)
+    let top = f.top // g
+    let rest = f.bottom // g
+    let twos = 0
+    let fives = 0
+    while rest % 2 == 0 {
+        rest = rest // 2
+        twos = twos + 1
+    }
+    while rest % 5 == 0 {
+        rest = rest // 5
+        fives = fives + 1
+    }
+    let ends_at = -1
+    if rest == 1 {
+        ends_at = max(twos, fives)
+    }
+    if ends_at >= 0 and ends_at <= MAX_SCALE {
+        return {value: top * pow(10, ends_at) // (f.bottom // g), scale: ends_at, exact: true, direction: f.direction}
+    }
+    let at_six = signed_half_up(f.top * pow(10, MAX_SCALE), f.bottom)
+    if at_six != 0 {
+        return {value: at_six, scale: MAX_SCALE, exact: false, direction: f.direction}
+    }
+    # Fewer than 6 significant digits at 6 decimals: the scale where
+    # |top / bottom| * 10^s first reaches 10^(SIGNIFICANT - 1).
+    let s = MAX_SCALE + 1
+    while abs(f.top) * pow(10, s) < pow(10, SIGNIFICANT - 1) * f.bottom {
+        s = s + 1
+    }
+    if ends_at >= 0 and ends_at <= s {
+        return {value: top * pow(10, ends_at) // (f.bottom // g), scale: ends_at, exact: true, direction: f.direction}
+    }
+    return {value: signed_half_up(f.top * pow(10, s), f.bottom), scale: s, exact: false, direction: f.direction}
+}
+
+def percentage_methods(typed, result) {
+    let f = percentage_fraction(typed)
+    return [
+        {value: result.result.value, scale: result.result.scale, exact: result.exact, direction: result.direction},
+        percentage_long_division(f),
+        percentage_by_factors(f)
+    ]
+}
+
+# ================================================================ the vote
+
+let FIRST_NUMBER = {mortgage: "payment", auto_loan: "payment", tip: "tip", sales_tax: "tax", percentage: "value"}
+
+def methods_for(screen, typed, result) {
+    if screen == "mortgage" {
+        return mortgage_methods(typed, result)
+    }
+    if screen == "auto_loan" {
+        return auto_loan_methods(typed, result)
+    }
+    if screen == "tip" {
+        return tip_methods(typed, result)
+    }
+    if screen == "sales_tax" {
+        return sales_tax_methods(typed, result)
+    }
+    if screen == "percentage" {
+        return percentage_methods(typed, result)
+    }
+    throw("self_check: no self-check for " + str(screen))
+}
+
+def same(a, b) {
+    if "error" in a or "error" in b {
+        return false
+    }
+    return a == b
+}
+
+export def vote(methods) {
+    let pairs = [[0, 1, 2], [0, 2, 1], [1, 2, 0]]
+    if same(methods[0], methods[1]) and same(methods[1], methods[2]) {
+        return {status: "verified", answer: methods[0], agreeing: [1, 2, 3], outvoted: 0}
+    }
+    for p in pairs {
+        if same(methods[p[0]], methods[p[1]]) {
+            return {status: "majority", answer: methods[p[0]], agreeing: [p[0] + 1, p[1] + 1], outvoted: p[2] + 1}
+        }
+    }
+    return {status: "failed", answer: {}, agreeing: [], outvoted: 0}
+}
+
+export def verify(screen, typed, result, faults) {
+    let methods = []
+    let index = 0
+    for m in methods_for(screen, typed, result) {
+        index = index + 1
+        let shown = m
+        if index in faults and not ("error" in m) {
+            shown = {}
+            for key in keys(m) {
+                shown[key] = m[key]
+            }
+            shown[FIRST_NUMBER[screen]] = m[FIRST_NUMBER[screen]] + index
+        }
+        append(methods, shown)
+    }
+    let outcome = vote(methods)
+    outcome["methods"] = methods
+    outcome["method_names"] = METHOD_NAMES
+    return outcome
+}

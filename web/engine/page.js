@@ -67,6 +67,10 @@
     try {
       const answer = await engine.page(screen, fields.map((field) => field.value));
       if (answer.ok) {
+        if (answer.check_status && answer.check_status !== "verified") {
+          // The self-check's record stays on this device: the console only.
+          console.warn("OmniCalc self-check " + answer.check_status + ": " + answer.check_log);
+        }
         answerBox.innerHTML = answer.html.answer;
         result.innerHTML = answer.html.details;
         answerBox.classList.remove("stale");

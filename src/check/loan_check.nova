@@ -1,0 +1,309 @@
+# src/check/loan_check.nova - two independent ways to work out a level-
+# payment loan, for the self-check (src/check/self_check.nova).
+#
+# Method 1 is the calculator itself (tvm.nova's closed form and
+# amortization.nova's schedule). These two share NO formula code with it or
+# with each other; each has its own copy of the half-up rule, written
+# differently, so one bug can't hide in all three.
+#
+# Method 2, REPLAY: the exact payment p* is the one that leaves a balance of
+#   exactly 0 after n months, B(k+1) = B(k) (1 + r) - p. The shown payment P
+#   is right when P - 1/2 <= p* < P + 1/2 cent, i.e. replaying with
+#   P - 1/2 leaves B(n) >= 0 and with P + 1/2 leaves B(n) < 0. The replay is
+#   done in integer fixed point with lower and upper bounds (rounded down
+#   and up every month), so the signs are proved, not estimated. Then the
+#   schedule is replayed cent by cent for the interest and payoff month.
+# Method 3, BACKWARD: solve from the last payment back to today. The present
+#   value of n payments of p is V(0), where V(n) = 0 and
+#   V(k-1) = (V(k) + p) / (1 + r). P is right when V(0) at P - 1/2 is at
+#   most the loan and V(0) at P + 1/2 is more than the loan (again with
+#   proved bounds). Then it AUDITS the schedule the calculator shows: every
+#   row's interest, principal and balance, the final row, and the yearly
+#   sums, and totals the audited rows. Without a shown schedule (the plain
+#   schedule behind an extra-payment saving) it totals the months itself,
+#   tracking principal paid rather than the balance.
+#
+# r = k / d per month, with k >= 0 and d > 0 (d = den * MICRO).
+
+let START_BITS = 128
+let MAX_BITS = 2048
+let MAX_SEARCH = 200
+
+# ---- the two rounding copies (both halves up, for non-negative values) ----
+
+def half_up_replay(numerator, denominator) {
+    let q = numerator // denominator
+    if 2 * (numerator - q * denominator) >= denominator {
+        return q + 1
+    }
+    return q
+}
+
+def half_up_backward(numerator, denominator) {
+    return (2 * numerator + denominator) // (2 * denominator)
+}
+
+def ceil_div(numerator, denominator) {
+    return 0 - ((0 - numerator) // denominator)
+}
+
+# ---- method 2: forward replay of the exact balance ----
+
+# [lo, hi] bounding 2 * B(n) * 2^bits when paying twice_p / 2 cents a month.
+def replay_final(principal, k, d, n, twice_p, bits) {
+    let one = pow(2, bits)
+    let lo = 2 * principal * one
+    let hi = lo
+    let pay = twice_p * one
+    for month = 1 to n {
+        lo = (lo * (d + k)) // d - pay
+        hi = ceil_div(hi * (d + k), d) - pay
+    }
+    return [lo, hi]
+}
+
+# "ok", "too_low" (p* is at least P + 1/2), "too_high" (p* is below
+# P - 1/2) or "unknown" (no precision up to MAX_BITS decided it).
+def replay_status(principal, k, d, n, payment) {
+    let bits = START_BITS
+    while bits <= MAX_BITS {
+        let below = replay_final(principal, k, d, n, 2 * payment - 1, bits)
+        let above = replay_final(principal, k, d, n, 2 * payment + 1, bits)
+        if below[1] < 0 {
+            return "too_high"
+        }
+        if above[0] >= 0 {
+            return "too_low"
+        }
+        if below[0] >= 0 and above[1] < 0 {
+            return "ok"
+        }
+        bits = bits * 2
+    }
+    return "unknown"
+}
+
+# ---- method 3: backward present value ----
+
+# [lo, hi] bounding 2 * V(0) * 2^bits for payments of twice_p / 2 cents.
+def backward_value(k, d, n, twice_p, bits) {
+    let one = pow(2, bits)
+    let lo = 0
+    let hi = 0
+    let pay = twice_p * one
+    for month = 1 to n {
+        lo = ((lo + pay) * d) // (d + k)
+        hi = ceil_div((hi + pay) * d, d + k)
+    }
+    return [lo, hi]
+}
+
+def backward_status(principal, k, d, n, payment) {
+    let bits = START_BITS
+    while bits <= MAX_BITS {
+        let loan = 2 * principal * pow(2, bits)
+        let below = backward_value(k, d, n, 2 * payment - 1, bits)
+        let above = backward_value(k, d, n, 2 * payment + 1, bits)
+        if below[0] > loan {
+            return "too_high"
+        }
+        if above[1] <= loan {
+            return "too_low"
+        }
+        if below[1] <= loan and above[0] > loan {
+            return "ok"
+        }
+        bits = bits * 2
+    }
+    return "unknown"
+}
+
+# ---- finding the payment from a starting guess ----
+
+def status_of(method, principal, k, d, n, payment) {
+    if payment < 1 {
+        return "too_low"
+    }
+    if method == 2 {
+        return replay_status(principal, k, d, n, payment)
+    }
+    return backward_status(principal, k, d, n, payment)
+}
+
+# The whole-cent payment method 2 or 3 proves right, searching outward from
+# `guess` (the shown payment, or any estimate): doubling steps until the
+# status turns, then halving. {payment} or {error}.
+export def find_payment(method, principal, k, d, n, guess) {
+    if k == 0 {
+        # No interest: p* = principal / n exactly.
+        if method == 2 {
+            return {payment: half_up_replay(principal, n)}
+        }
+        return {payment: half_up_backward(principal, n)}
+    }
+    let start = guess
+    if start < 1 {
+        start = 1
+    }
+    let first = status_of(method, principal, k, d, n, start)
+    if first == "ok" {
+        return {payment: start}
+    }
+    if first == "unknown" {
+        return {error: "method " + str(method) + " could not decide the payment"}
+    }
+    # Bracket: lo is too low, hi is too high.
+    let lo = start
+    let hi = start
+    let stride = 1
+    let tries = 0
+    if first == "too_low" {
+        while status_of(method, principal, k, d, n, lo + stride) == "too_low" and tries < MAX_SEARCH {
+            lo = lo + stride
+            stride = stride * 2
+            tries = tries + 1
+        }
+        hi = lo + stride
+    } else {
+        while status_of(method, principal, k, d, n, hi - stride) == "too_high" and tries < MAX_SEARCH {
+            hi = hi - stride
+            stride = stride * 2
+            tries = tries + 1
+        }
+        lo = hi - stride
+    }
+    while hi - lo > 1 and tries < MAX_SEARCH {
+        let mid = (lo + hi) // 2
+        let s = status_of(method, principal, k, d, n, mid)
+        if s == "ok" {
+            return {payment: mid}
+        }
+        if s == "unknown" {
+            return {error: "method " + str(method) + " could not decide the payment"}
+        }
+        if s == "too_low" {
+            lo = mid
+        } else {
+            hi = mid
+        }
+        tries = tries + 1
+    }
+    for candidate in [lo, hi] {
+        if status_of(method, principal, k, d, n, candidate) == "ok" {
+            return {payment: candidate}
+        }
+    }
+    return {error: "method " + str(method) + " found no payment"}
+}
+
+# ---- the schedule, method 2: replay the balance cent by cent ----
+
+# {interest, months, paid} for paying `payment` + `extra` a month; the last
+# month pays exactly what's left plus its interest.
+export def replay_totals(principal, k, d, n, payment, extra) {
+    let balance = principal
+    let interest_total = 0
+    let paid = 0
+    for month = 1 to n {
+        let interest = half_up_replay(balance * k, d)
+        let due = balance + interest
+        interest_total = interest_total + interest
+        if payment + extra >= due or month == n {
+            return {interest: interest_total, months: month, paid: paid + due}
+        }
+        paid = paid + payment + extra
+        balance = due - payment - extra
+    }
+    return {error: "replay: the loan was not paid off"}
+}
+
+# ---- the schedule, method 3: principal paid so far, and the audit ----
+
+export def principal_totals(principal, k, d, n, payment, extra) {
+    let repaid = 0
+    let interest_total = 0
+    let month = 0
+    while month < n {
+        month = month + 1
+        let owed = principal - repaid
+        let interest = half_up_backward(owed * k, d)
+        interest_total = interest_total + interest
+        if month == n or payment + extra - interest >= owed {
+            return {interest: interest_total, months: month, paid: (month - 1) * (payment + extra) + owed + interest}
+        }
+        repaid = repaid + payment + extra - interest
+    }
+    return {error: "backward: the loan was not paid off"}
+}
+
+# Checks every shown monthly row, [month, payment, interest, principal,
+# balance, ...] with `extra_at` / `adjustment_at` the columns of the extra
+# payment (or -1 when there is none) and adjustment, against the loan, the
+# payment and the rules; then the yearly rows [year, interest, principal,
+# balance] against the monthly ones. {interest, months, paid} or {error}.
+export def audit(principal, k, d, n, payment, extra, monthly_rows, yearly_rows, extra_at, adjustment_at) {
+    let balance = principal
+    let interest_total = 0
+    let paid = 0
+    let expected_month = 1
+    let year_sums = []
+    for row in monthly_rows {
+        let where = "audit: month " + str(expected_month)
+        if row[0] != expected_month {
+            return {error: where + " is numbered " + str(row[0])}
+        }
+        let interest = half_up_backward(balance * k, d)
+        if row[2] != interest {
+            return {error: where + " shows interest " + str(row[2]) + ", not " + str(interest)}
+        }
+        if row[1] != row[2] + row[3] {
+            return {error: where + ": payment is not interest + principal"}
+        }
+        if row[4] != balance - row[3] {
+            return {error: where + ": balance is not the last balance less principal"}
+        }
+        let shown_extra = 0
+        if extra_at >= 0 {
+            shown_extra = row[extra_at]
+        }
+        let last = row[4] == 0
+        if last {
+            if row[1] != balance + interest {
+                return {error: where + ": the last payment is not what's left plus interest"}
+            }
+            if row[adjustment_at] != row[1] - payment - shown_extra {
+                return {error: where + ": the adjustment doesn't account for the last payment"}
+            }
+        } else {
+            if row[1] != payment + extra or shown_extra != extra or row[adjustment_at] != 0 {
+                return {error: where + ": a regular month doesn't pay the regular amount"}
+            }
+            if expected_month == n {
+                return {error: where + ": the last month leaves a balance"}
+            }
+        }
+        let year = (expected_month - 1) // 12
+        if len(year_sums) <= year {
+            append(year_sums, [year + 1, 0, 0, 0])
+        }
+        year_sums[year][1] = year_sums[year][1] + row[2]
+        year_sums[year][2] = year_sums[year][2] + row[3]
+        year_sums[year][3] = row[4]
+        interest_total = interest_total + row[2]
+        paid = paid + row[1]
+        balance = row[4]
+        expected_month = expected_month + 1
+        if last {
+            if len(monthly_rows) != row[0] {
+                return {error: "audit: rows continue after the loan is paid off"}
+            }
+        }
+    }
+    if balance != 0 {
+        return {error: "audit: the schedule ends with a balance"}
+    }
+    if yearly_rows != year_sums {
+        return {error: "audit: the yearly table doesn't add up to the monthly one"}
+    }
+    return {interest: interest_total, months: expected_month - 1, paid: paid}
+}
