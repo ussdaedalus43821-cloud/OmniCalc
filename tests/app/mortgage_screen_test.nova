@@ -1,5 +1,5 @@
 # module: mortgage_screen
-# expect: 28
+# expect: 29
 #
 # The mortgage screen. Its loan math is the amortization screen's, so the
 # canonical case is checked against amortization_screen.calculate() on the
@@ -57,6 +57,11 @@ t.check("each bar sits on the baseline, interest stacked on principal", fits, tr
 t.check("bars never overlap", tiles, true)
 t.check("the last bar ends inside the plot", c.bars[29].x + c.bars[29].width <= c.plot.left + c.plot.width, true)
 t.check("year labels: 1, every 5th, and the last", len(c.labels), 7)
+let short_labels = []
+for label in screen.calculate("300000", "60000", "6", "26", "").chart.labels {
+    append(short_labels, label.text)
+}
+t.check("a 5th year right before the last isn't labelled (no overlap)", short_labels, ["1", "5", "10", "15", "20", "26"])
 
 let e = screen.calculate("400000", "80000", "6.5", "30", "200")
 let e_same = amortization.calculate("320000", "6.5", "360", "200")

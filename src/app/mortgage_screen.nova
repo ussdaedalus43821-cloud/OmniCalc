@@ -126,7 +126,9 @@ def chart(years) {
             lower: {y: base - lower_h, height: lower_h, amount: y[2]},
             upper: {y: base - total_h, height: total_h - lower_h, amount: y[1]}
         })
-        if y[0] == 1 or y[0] % 5 == 0 or i == n - 1 {
+        # Year 1, every 5th year and the last; a 5th year within 2 of the
+        # last is skipped so the two labels never overlap (25 on a 26-year loan).
+        if y[0] == 1 or i == n - 1 or (y[0] % 5 == 0 and n - y[0] > 2) {
             append(labels, {x: left + (right - left - gap) // 2, text: str(y[0])})
         }
     }
