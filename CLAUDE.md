@@ -2,8 +2,12 @@
 
 ## Project
 OmniCalc is a modular calculator: math engine + finance engine + UI + local storage + export.
-v1 is a **Python-hosted desktop app with a Tkinter UI**. Web/mobile are out of scope.
-The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31").
+v1 is a **Python-hosted desktop app with a Tkinter UI**. Mobile apps are out of scope.
+**Since 2027-01-01 the same engine also runs in the browser** for a free calculator website
+(Sean's decision): the pinned `novalang.py` on Pyodide, running the same façades through the same
+`app.calculate`. See "Web host" below.
+The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", row 1 revised
+2027-01-01).
 
 ## NovaLang rules
 - NovaLang version: **v2.3.0**, pinned as a git submodule at `vendor/Nova_Lang` (commit `7190bde`).
@@ -133,6 +137,48 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31").
     façade now rejects them at parse time.
   - Whether a negative *rate* is allowed is a domain choice, so it's a parameter
     (`allow_negative`), not a copy. Savings allows rates above −100%; loans don't.
+
+## Web host (Pyodide, since 2027-01-01)
+- **One engine.** The browser runs the desktop's own files: `vendor/Nova_Lang/novalang.py` (the
+  pinned submodule) plus the three `tools/` files its type gate loads at runtime
+  (`nova-typecheck.py`, `nova_ast.py`, `nova_scope.py`), every `src/**/*.nova`,
+  `src/math/units.json`, and `src/host/{app,nova_runtime,web_bridge}.py`. **No `.nova` file is ever
+  copied, ported or edited for the web**, and no math is written in JavaScript.
+- **Runtime:** Pyodide, pinned to an exact release in `web/package.json` (and
+  `web/package-lock.json`), running in a Web Worker (`web/engine/worker.js`) so the page never
+  freezes. `src/host/web_bridge.py` is the doorway: `boot()` checks the pinned NovaLang version and
+  describes `app.SCREENS`; `calculate_json(key, inputs)` calls `app.calculate` and returns
+  `{ok, result | error, ms}` as JSON.
+- **Bundle:** `python3 tools/build_web.py` writes `web/dist/` (git-ignored) with the engine files
+  copied byte for byte and a `manifest.json` of their SHA-256s. `web/engine/engine-core.js`
+  refuses to start if any file it is given is missing, unlisted or changed, and checks that its
+  Pyodide folder holds only the manifest's files before running any of them. A browser can't
+  list a web folder, so the worker fetches exactly the manifest's files: an unlisted file on the
+  server is never downloaded or run. The parity test passes in everything in the bundle folder,
+  so there an unlisted file stops startup, and it checks all three refusals each run. `--pyodide local` (default) serves
+  Pyodide from the build (run `npm ci` in `web/` first); `--pyodide cdn` loads the same release
+  from jsDelivr.
+- **Bridge contract, web edition:** `web_bridge.py` does no arithmetic at all, and
+  `web/engine/*.js` plus the page scripts do none either (`tests/host/web_host_test.py` fails on
+  `- * / %`, their compound forms, `++ --`, `Math.`, `Number(`, `parseInt`, `parseFloat`,
+  `BigInt(`, `toFixed`, template strings and regex literals; `+` is allowed for joining strings,
+  so a reviewer checks it never adds numbers). Chart drawing will need pixel math: it gets one
+  named file and an explicit exception when the first chart lands, like `app.ARITHMETIC_ALLOWED`.
+- **Big integers fail closed.** A JavaScript number holds whole numbers exactly only up to
+  2^53 - 1. `engine-core.js` parses every result with a check and throws on any larger integer
+  instead of rounding it. Today's results are far inside that; a façade whose result could exceed
+  it must return that value as text.
+- **Parity gate** (CI job "Browser engine parity"): `tests/web/make_reference.py` records the
+  desktop's answer (CPython) for every screen's example inputs, every input set in
+  `tests/host/bridge_test.py` and a set of rejected inputs; `tests/web/parity_test.mjs` boots
+  the built site's engine in Pyodide under Node and requires every answer, error messages
+  included, to be byte-for-byte identical. It also runs the whole `tests/**/*.nova` suite inside
+  Pyodide under `tools/run_tests.py`'s rules. Locally:
+  `cd web && npm ci && cd .. && python3 tools/build_web.py && python3 tests/web/make_reference.py /tmp/ref.json && node tests/web/parity_test.mjs web/dist /tmp/ref.json`.
+- **Known limits:** a first visit downloads about 5.5 MB compressed (Pyodide's WebAssembly and
+  Python standard library; cached afterwards). Pyodide is roughly 1.5x slower than CPython on the
+  same machine. The parity test runs under Node, not a real browser; the test page
+  (`web/dist/test.html`) is the browser check.
 
 ## Host / NovaLang boundary
 | Python host owns | NovaLang owns |
@@ -491,11 +537,15 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31").
 - Every finance calculator must support “solve for any variable.”
 - Every loan calculator must generate an amortization schedule.
 - Every result screen must show formula/assumptions and allow CSV export.
-- No ads, no tracking, offline-first.
+- **Desktop app:** no ads, no tracking, offline-first.
+- **Website** (decided 2027-01-01): free to use, paid for by ads or tips. No ad, analytics or
+  tracking code goes in until a PR that is only about that, and calculations always run on the
+  visitor's own device, never on a server.
 - Do not build the whole app at once. Work milestone by milestone and stop for review after each one.
 
 ## v1 scope
 Scientific, units, TVM, amortization, compound interest, amortization CSV export. **No tax.**
+(Sean's website plan of 2027-01-01 lists a sales tax calculator; re-scope this line in that PR.)
 (`business`, the rest of `investments`, storage and PDF are post-v1 unless re-scoped.)
 
 ## Architecture
@@ -517,6 +567,10 @@ Scientific, units, TVM, amortization, compound interest, amortization CSV export
 - src/finance/business — margin, break-even, ROI, depreciation (post-v1)
 - src/app — NovaLang screen façades (one per screen; all the screen's math)
 - src/host/app.py — the Tkinter host (formatting, drawing, CSV only)
+- src/host/web_bridge.py — the browser host's Python doorway to app.calculate (Pyodide)
+- web/ — the website: engine/ (Web Worker, engine core, client), test.html, pinned Pyodide
+- tools/build_web.py — builds web/dist/ (engine bundle + SHA-256 manifest)
+- tests/web/ — desktop-vs-browser parity (make_reference.py, parity_test.mjs)
 - src/storage — presets, scenarios, local DB (post-v1)
 - src/export — CSV (v1, host); PDF (post-v1)
 - tools/run_tests.py — test runner; tools/check.nova — check() helper and sentinel

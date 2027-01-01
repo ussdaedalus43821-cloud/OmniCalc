@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Write the desktop engine's answers for tests/web/parity_test.mjs to match.
+
+    python3 tests/web/make_reference.py reference.json
+
+Runs every case below on CPython through src/host/web_bridge.calculate_json,
+the same call the browser makes, and records each answer as canonical JSON
+(sorted keys, the timing left out). The cases are:
+  - every screen's example inputs (app.default_inputs);
+  - every canonical input set in tests/host/bridge_test.py (SCREEN_INPUTS),
+    including the 20-position portfolio;
+  - INVALID_CASES: inputs NovaLang rejects, so error messages must match too.
+"""
+
+import json
+import os
+import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from src.host import app, nova_runtime, web_bridge  # noqa: E402
+from tests.host.bridge_test import SCREEN_INPUTS  # noqa: E402
+
+INVALID_CASES = [
+    ("amortization", ["abc", "6.5", "360", "0"]),
+    ("amortization", ["-5", "6.5", "360", "0"]),
+    ("amortization", ["200,000", "6.5", "0", "0"]),
+    ("savings", ["fv", "10,000", "500", "-100", "30", ""]),
+    ("refinance", ["200,000", "5", "360", "1,073.64", "6.5", "360", "6,000"]),
+    ("debt_payoff", [[["Card", "6,000", "24.99", "150"]], "10", "avalanche"]),
+    ("investments", [[["VTI", "10", "150", "195.17", "2025-13-01"]], "2025-10-31"]),
+    ("math", ["2 +", "rad", "1", "psi", "Pa", app.load_units_table()]),
+]
+
+
+def canonical(raw):
+    """A calculate_json answer without its timing, as sorted-key JSON."""
+    answer = json.loads(raw)
+    answer.pop("ms")
+    return json.dumps(answer, sort_keys=True)
+
+
+def cases():
+    found = [(key, app.default_inputs(key), "example") for key in app.SCREEN_KEYS]
+    for key, input_sets in SCREEN_INPUTS.items():
+        found.extend((key, list(inputs), "bridge_test") for inputs in input_sets)
+    found.extend((key, inputs, "invalid") for key, inputs in INVALID_CASES)
+    return found
+
+
+def main(argv):
+    if len(argv) != 1:
+        print(__doc__)
+        return 2
+    version = nova_runtime.assert_pinned()
+    records = []
+    for key, inputs, kind in cases():
+        raw = web_bridge.calculate_json(key, json.dumps(inputs))
+        records.append({"screen": key, "kind": kind, "inputs": inputs, "canonical": canonical(raw)})
+    with open(argv[0], "w", encoding="utf-8") as handle:
+        json.dump({"novalang": version, "cases": records}, handle)
+    rejected = sum(1 for record in records if '"ok": false' in record["canonical"])
+    print("{} cases on CPython (NovaLang {}), {} of them rejected inputs".format(len(records), version, rejected))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
