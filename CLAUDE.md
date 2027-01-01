@@ -578,10 +578,16 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   - **Math** (PR 24): the screen's calculator is now `src/math/proved.nova`: exact stays exact
     (scientific.nova), and every irrational value is a range of whole numbers at a scale 10^p,
     rounded outward with proved series tails, worked at 40, 80, 160, 320 and 640 places until
-    both ends show the same 12 significant digits. What 640 places can't decide is shown with a
-    note (Sean, 2027-01-01): 0 for "zero to at least 640 decimal places" (sin(pi)), a whole
-    number under floor/round/mod, an exact halfway digit. The screen shows **the work**: each
-    step with its proved value ("ln(2) = 0.69314718056", "sin(2.07944154168) = ...").
+    the answer and every step show the same 12 significant digits at both ends. What 640 places
+    can't decide (Sean, 2027-01-01): a value that is zero to every place shows as 0 with the
+    note "zero to at least 640 decimal places" (sin(pi)); a whole-number edge under floor,
+    round, mod, ! or gcd is taken as exact, with a note; anything else (a tiny value next to a
+    zero-to-640-places one) is an error, never unproved digits (Genesis, PR 24).
+  - **The work**: every operation on a non-exact value is a step, its operands named by step
+    number so each line reads exactly as worked: "1. ln(2) ≈ 0.69314718056", "2. step 1 × 3 ≈
+    2.07944154168", "3. sin(step 2) ≈ 0.873405081775". Exact steps use "=". The last is the
+    answer. The Proof line and every step are covered by the self-check (methods 2 and 3 write
+    the same lines on their own; `math_format.nova` is their copy of the notation).
   - Its self-check (`src/check/math_check.nova`): method 1 is what the screen shows (answer,
     exact fraction, converted value, every conversion row); method 2 (`math_powers.nova`) works
     the expression again with decimal intervals, BBP pi, exp by powers of two, ln by certified

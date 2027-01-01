@@ -33,19 +33,6 @@ def message_of(problem) {
     return str(problem)
 }
 
-def proof_text(r) {
-    let text = ""
-    if r.proved {
-        text = "Proved: every shown digit is certain (worked to " + str(r.places) + " decimal places)."
-    } else if len(r.work) > 0 {
-        text = "Exact."
-    }
-    for n in r.notes {
-        text = text + " Note: " + n + "."
-    }
-    return trim(text)
-}
-
 def evaluate_section(expression, angle) {
     if trim(expression) == "" {
         return {result: BLANK, exact: "", proof: "", work: []}
@@ -55,7 +42,7 @@ def evaluate_section(expression, angle) {
         let r = proved.evaluate(expression, {angle: angle})
         out["result"] = r.display
         out["exact"] = r.exact_text
-        out["proof"] = proof_text(r)
+        out["proof"] = r.proof
         for line in r.work {
             append(out.work, [line])
         }

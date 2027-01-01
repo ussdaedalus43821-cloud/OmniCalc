@@ -20,10 +20,11 @@
 
 import "./powers.nova" as pw
 import "../math/scientific.nova" as sci
+import "./math_format.nova" as fmt
 
 let LEVELS = [40, 80, 160, 320, 640]
 let MAX_EXP = 5000
-let STATE = {digits: 40, final: false, cache: {}}
+let STATE = {digits: 40, final: false, cache: {}, notes: [], steps: []}
 
 def fail(message) {
     throw("math2: " + message)
@@ -555,12 +556,20 @@ def asin_of(x) {
         if not STATE.final {
             undecided("asin near 1")
         }
+        edge_note("asin")
         if x.lo > 0 {
             return half_pi()
         }
         return vneg(half_pi())
     }
     return atan_iv(vdiv(x, sqrt_iv(rest)))
+}
+
+def edge_note(name) {
+    let text = name + ": decided at an edge the value matches to at least 640 decimal places, taken as exact"
+    if not (text in STATE.notes) {
+        append(STATE.notes, text)
+    }
 }
 
 def special(name, a) {
@@ -592,6 +601,26 @@ def special(name, a) {
         }
     }
     return {}
+}
+
+def ln_of(v) {
+    if is_q(v) {
+        if v.n <= 0 {
+            fail("ln of zero or a negative number is not a real number")
+        }
+        if v.n == v.d {
+            return vint(0)
+        }
+        return ln_at(v.n, v.d)
+    }
+    return ln_iv(v)
+}
+
+def exp_of(v) {
+    if is_q(v) {
+        return exp_at(v.n, v.d)
+    }
+    return exp_iv(v)
 }
 
 def call_trans(name, vals, angle) {
@@ -666,11 +695,14 @@ def call_trans(name, vals, angle) {
         return degrees(vsub(vneg(half_pi()), atan_iv(vdiv(xx, y))), angle)
     }
     if name == "exp" {
-        return exp_iv(x)
+        return exp_of(a)
     }
     if name == "sinh" or name == "cosh" or name == "tanh" {
-        let up = exp_iv(x)
+        let up = exp_of(a)
         let down = exp_iv(vneg(x))
+        if is_q(a) {
+            down = exp_at(0 - a.n, a.d)
+        }
         if name == "sinh" {
             return vmul(vsub(up, down), wrap(pw.fraction(1, 2, places())))
         }
@@ -680,27 +712,27 @@ def call_trans(name, vals, angle) {
         return vdiv(vsub(up, down), vadd(up, down))
     }
     if name == "ln" {
-        return ln_iv(x)
+        return ln_of(a)
     }
     if name == "log10" {
-        return vdiv(ln_iv(x), ln_at(10, 1))
+        return vdiv(ln_of(a), ln_at(10, 1))
     }
     if name == "log2" {
-        return vdiv(ln_iv(x), ln2_iv())
+        return vdiv(ln_of(a), ln2_iv())
     }
-    let lb = ln_iv(iv(vals[1]))
+    let lb = ln_of(vals[1])
     if vsign(lb) == 0 {
         if is_q(vals[1]) {
             fail("log base 1")
         }
         undecided("log base")
     }
-    return vdiv(ln_iv(x), lb)
+    return vdiv(ln_of(a), lb)
 }
 
 # floor of an interval: exact when both ends agree; at the last level the
 # value is a whole number to every digit and is taken as it.
-def floor_iv(x) {
+def floor_iv(x, what) {
     let e_ = ends(x)
     let a = e_[0] // e_[2]
     let b = e_[1] // e_[2]
@@ -710,6 +742,7 @@ def floor_iv(x) {
     if not STATE.final {
         undecided("floor")
     }
+    edge_note(what)
     return q(b, 1)
 }
 
@@ -727,11 +760,11 @@ def exact_call(name, vals) {
     return q(out.num, out.den)
 }
 
-def whole_of(v) {
+def whole_of(v, what) {
     if is_q(v) {
         return v
     }
-    let f = floor_iv(vadd(v, wrap(pw.fraction(1, 2, places()))))
+    let f = floor_iv(vadd(v, wrap(pw.fraction(1, 2, places()))), what)
     if vsign(vsub(v, iv(f))) != 0 {
         fail("needs whole numbers")
     }
@@ -765,10 +798,10 @@ def call_other(name, vals) {
         return a
     }
     if name == "floor" {
-        return floor_iv(a)
+        return floor_iv(a, "floor")
     }
     if name == "ceil" {
-        let f = floor_iv(vneg(a))
+        let f = floor_iv(vneg(a), "ceil")
         return q(0 - f.n, 1)
     }
     if name == "round" {
@@ -776,20 +809,23 @@ def call_other(name, vals) {
         if len(vals) == 2 {
             k = vals[1].n
         }
-        let f = floor_iv(vadd(vmul(a, vint(ten(k))), wrap(pw.fraction(1, 2, places()))))
+        let f = floor_iv(vadd(vmul(a, vint(ten(k))), wrap(pw.fraction(1, 2, places()))), "round")
         return q(f.n, ten(k))
     }
     if name == "mod" {
         let b = iv(vals[1])
-        let f = floor_iv(vdiv(a, b))
+        let f = floor_iv(vdiv(a, b), "mod")
         return vsub(a, vmul(b, iv(f)))
     }
     if name == "min" or name == "max" {
         let best = vals[0]
         for v in vals {
             let s = vsign(vsub(iv(v), iv(best)))
-            if s == 0 and not (is_q(v) and is_q(best)) and not STATE.final {
-                undecided(name)
+            if s == 0 and not (is_q(v) and is_q(best)) {
+                if not STATE.final {
+                    undecided(name)
+                }
+                edge_note(name)
             }
             if (name == "min" and s < 0) or (name == "max" and s > 0) {
                 best = v
@@ -799,35 +835,41 @@ def call_other(name, vals) {
     }
     let whole = []
     for v in vals {
-        append(whole, whole_of(v))
+        if is_q(v) {
+            append(whole, v)
+        } else {
+            append(whole, whole_of(v, name))
+            edge_note(name)
+        }
     }
     return exact_call(name, whole)
 }
 
+def fits_power(base, ex) {
+    return (size(base.n) + size(base.d)) * abs(ex.n) <= 3000 * ex.d
+}
+
+def top_end(b) {
+    let t = abs(b.lo)
+    if abs(b.hi) > t {
+        t = abs(b.hi)
+    }
+    return {kind: "iv", lo: t, hi: t, e: b.e}
+}
+
+# The calculator's power rules, worked its own way: whole exponents up to
+# 64 by powers.nova, others by exp(y ln |x|); a base that is zero to every
+# digit, to a positive power, is bounded by top^y around 0.
 def power_of(base, ex) {
-    if is_q(base) and is_q(ex) {
+    if is_q(base) and is_q(ex) and fits_power(base, ex) {
         let s = sci.power(sci.exact(base.n, base.d), sci.exact(ex.n, ex.d))
         if s.kind == "exact" {
             return q(s.num, s.den)
         }
     }
-    if is_q(ex) and ex.d == 1 {
-        let n1 = ex.n
-        if n1 == 0 {
-            return q(1, 1)
-        }
-        let b = iv(base)
-        if vsign(b) == 0 and n1 < 0 {
-            undecided("negative power near zero")
-        }
-        let r = wrap(pw.power(b, abs(n1), places()))
-        if vsign(b) == 0 {
-            r = wrap(pw.mul(b, pw.power(b, abs(n1) - 1, places()), places()))
-        }
-        if n1 < 0 {
-            return vdiv(vint(1), r)
-        }
-        return r
+    let whole_power = is_q(ex) and ex.d == 1
+    if whole_power and ex.n == 0 {
+        return q(1, 1)
     }
     let b = iv(base)
     let s = vsign(b)
@@ -838,112 +880,215 @@ def power_of(base, ex) {
             }
             fail("division by zero")
         }
-        undecided("power near zero")
-    }
-    if s < 0 {
-        if is_q(ex) and ex.d % 2 == 1 {
-            let m = exp_iv(vmul(iv(ex), ln_iv(vneg(b))))
-            if ex.n % 2 == 0 {
-                return m
+        if vsign(iv(ex)) <= 0 {
+            if not STATE.final {
+                undecided("negative power near zero")
             }
-            return vneg(m)
+            fail("division by zero")
         }
-        fail("not a real number")
+        let t = top_end(b)
+        if t.lo == 0 {
+            return vint(0)
+        }
+        let bound = exp_iv(vmul(iv(ex), ln_iv(t)))
+        let hi_end = ends(bound)
+        if whole_power and ex.n % 2 == 0 {
+            return from_fixed(0, hi_end[1], size(hi_end[2]) - 1)
+        }
+        return from_fixed(0 - hi_end[1], hi_end[1], size(hi_end[2]) - 1)
     }
-    return exp_iv(vmul(iv(ex), ln_iv(b)))
+    let magnitude = b
+    if s < 0 {
+        magnitude = vneg(b)
+    }
+    let result = {}
+    if whole_power and abs(ex.n) <= 64 {
+        result = wrap(pw.power(magnitude, abs(ex.n), places()))
+        if ex.n < 0 {
+            result = vdiv(vint(1), result)
+        }
+    } else {
+        if s < 0 and not whole_power {
+            if not (is_q(ex) and ex.d % 2 == 1) {
+                fail("not a real number")
+            }
+        }
+        let lnb = {}
+        if is_q(base) {
+            lnb = ln_at(abs(base.n), base.d)
+            if abs(base.n) == base.d {
+                lnb = vint(0)
+            }
+        } else {
+            lnb = ln_iv(magnitude)
+        }
+        result = exp_iv(vmul(iv(ex), lnb))
+    }
+    if s < 0 and is_q(ex) and ex.n % 2 != 0 {
+        return vneg(result)
+    }
+    return result
+}
+
+# ================================================================ the work
+let SYMBOLS = {"+": "+", "-": "−", "*": "×", "/": "÷", "^": "^"}
+
+def leaf(v) {
+    return {v: v, ref: fmt.exact_text(v.n, v.d), stepped: false}
+}
+def result_node(v, label, children_stepped) {
+    if not is_q(v) or children_stepped {
+        append(STATE.steps, [label, v])
+        return {v: v, ref: "step " + str(len(STATE.steps)), stepped: true}
+    }
+    return leaf(v)
 }
 
 def eval_node(tree, angle) {
     let kind = tree.node
     if kind == "num" {
-        return q(tree.value.num, tree.value.den)
+        return leaf(q(tree.value.num, tree.value.den))
     }
     if kind == "name" {
         if tree.name == "pi" {
-            return pi_iv()
+            return result_node(pi_iv(), "π", false)
         }
         if tree.name == "e" {
-            return exp_at(1, 1)
+            return result_node(exp_at(1, 1), "e", false)
         }
         fail("unknown name")
     }
     if kind == "neg" {
-        let v = eval_node(tree.arg, angle)
-        if is_q(v) {
-            return qneg(v)
+        let a = eval_node(tree.arg, angle)
+        let v = {}
+        if is_q(a.v) {
+            v = qneg(a.v)
+        } else {
+            v = vneg(a.v)
         }
-        return vneg(v)
+        return result_node(v, "−" + a.ref, a.stepped)
     }
     if kind == "fact" {
-        let v = whole_of(eval_node(tree.arg, angle))
-        let out = sci.eval_ast({node: "fact", arg: {node: "num", value: sci.exact(v.n, v.d)}}, {angle: "rad"})
-        return q(out.num, out.den)
+        let a = eval_node(tree.arg, angle)
+        let w = whole_of(a.v, "!")
+        if not is_q(a.v) {
+            edge_note("!")
+        }
+        let out = sci.eval_ast({node: "fact", arg: {node: "num", value: sci.exact(w.n, w.d)}}, {angle: "rad"})
+        return result_node(q(out.num, out.den), a.ref + "!", a.stepped)
     }
     if kind == "call" {
         let vals = []
+        let refs = []
+        let any_step = false
         for argument in tree.args {
-            append(vals, eval_node(argument, angle))
+            let a = eval_node(argument, angle)
+            append(vals, a.v)
+            append(refs, a.ref)
+            if a.stepped {
+                any_step = true
+            }
         }
+        let label = tree.name + "("
+        for i = 0 to len(refs) - 1 {
+            if i > 0 {
+                label = label + ", "
+            }
+            label = label + refs[i]
+        }
+        label = label + ")"
+        let v = {}
         if tree.name in TRANS {
-            return call_trans(tree.name, vals, angle)
+            v = call_trans(tree.name, vals, angle)
+        } else {
+            v = call_other(tree.name, vals)
         }
-        return call_other(tree.name, vals)
+        return result_node(v, label, any_step)
     }
     let left = eval_node(tree.left, angle)
     let right = eval_node(tree.right, angle)
+    let label = left.ref + " " + SYMBOLS[tree.op] + " " + right.ref
+    let stepped = left.stepped or right.stepped
+    let a = left.v
+    let b = right.v
     if tree.op == "^" {
-        return power_of(left, right)
+        return result_node(power_of(a, b), label, stepped)
     }
-    if is_q(left) and is_q(right) {
+    let v = {}
+    if is_q(a) and is_q(b) {
         if tree.op == "+" {
-            return qadd(left, right)
+            v = qadd(a, b)
+        } else if tree.op == "-" {
+            v = qadd(a, qneg(b))
+        } else if tree.op == "*" {
+            v = qmul(a, b)
+        } else {
+            v = qdiv(a, b)
         }
-        if tree.op == "-" {
-            return qadd(left, qneg(right))
-        }
-        if tree.op == "*" {
-            return qmul(left, right)
-        }
-        return qdiv(left, right)
+        return result_node(v, label, stepped)
     }
     if tree.op == "+" {
-        return vadd(iv(left), iv(right))
+        v = vadd(iv(a), iv(b))
+    } else if tree.op == "-" {
+        v = vsub(iv(a), iv(b))
+    } else if tree.op == "*" {
+        v = vmul(iv(a), iv(b))
+    } else {
+        if is_q(b) and b.n == 0 {
+            fail("division by zero")
+        }
+        v = vdiv(iv(a), iv(b))
     }
-    if tree.op == "-" {
-        return vsub(iv(left), iv(right))
-    }
-    if tree.op == "*" {
-        return vmul(iv(left), iv(right))
-    }
-    if is_q(right) and right.n == 0 {
-        fail("division by zero")
-    }
-    return vdiv(iv(left), iv(right))
+    return result_node(v, label, stepped)
 }
 
-# The answer: {exact: [n, d]} or {ends: [lo_n, hi_n, d], final} for the
-# display, rising through the levels until the 12 digits are decided.
-export def evaluate(tree, angle, decided) {
+# A value for the report: {exact: [n, d]} or {ends: [lo, hi, d]}, and
+# whether its 12 digits are settled (a zero range only at the last level).
+def reported(v) {
+    if is_q(v) {
+        return {value: {exact: [v.n, v.d]}, ok: true}
+    }
+    let e_ = ends(v)
+    let ok = fmt.decided(e_[0], e_[1], e_[2])
+    if not ok and STATE.final and e_[0] <= 0 and e_[1] >= 0 {
+        ok = true
+    }
+    return {value: {ends: e_}, ok: ok}
+}
+
+# {value, steps: [[label, value]], notes}, rising through the levels until
+# the answer and every step are settled.
+export def evaluate(tree, angle) {
     STATE["cache"] = {}
     for i = 0 to len(LEVELS) - 1 {
         STATE["digits"] = LEVELS[i]
         STATE["final"] = i == len(LEVELS) - 1
+        STATE["notes"] = []
+        STATE["steps"] = []
         let out = {}
         try {
-            out = {v: eval_node(tree, angle)}
+            out = {n: eval_node(tree, angle)}
         } catch problem {
             if not ("undecided:" in str(problem)) or STATE.final {
                 throw(problem)
             }
         }
-        if "v" in out {
-            let v = out.v
-            if is_q(v) {
-                return {exact: [v.n, v.d]}
+        if "n" in out {
+            let settled = true
+            let steps = []
+            for st in STATE.steps {
+                let r = reported(st[1])
+                if not r.ok {
+                    settled = false
+                }
+                append(steps, [st[0], r.value])
             }
-            let e_ = ends(v)
-            if decided(e_[0], e_[1], e_[2]) or STATE.final {
-                return {ends: e_, final: STATE.final}
+            let answer = reported(out.n.v)
+            if settled and answer.ok {
+                return {value: answer.value, steps: steps, notes: STATE.notes}
+            }
+            if STATE.final {
+                fail("can't be proved to 12 digits within 640 places")
             }
         }
     }

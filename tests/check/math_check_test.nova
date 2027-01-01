@@ -1,5 +1,5 @@
 # module: math_check
-# expect: 9
+# expect: 13
 #
 # The Math screen's self-check: the calculator's proved answer against two
 # more proofs with none of its code, each method broken in turn, a shown
@@ -38,5 +38,21 @@ row.rows[0][2] = "310.151"
 t.check("a conversion row changed: outvoted", sc.verify("math", example, row, []).outvoted, 1)
 let irrational = screen.calculate("", "rad", "sqrt(2)", "m", "ft", table_data)
 t.check("a value with no exact form isn't converted (it would need a float)", "exact number" in irrational.converted, true)
+
+# ---- Genesis, PR 24 test: the work and the proof line are covered too
+let stepped = screen.calculate(example[0], example[1], example[2], example[3], example[4], example[5])
+stepped.extra_tables[0].rows[0][0] = "1. ln(2) ≈ 0.69314718099"
+t.check("a step's value changed: outvoted", sc.verify("math", example, stepped, []).outvoted, 1)
+let dropped = screen.calculate(example[0], example[1], example[2], example[3], example[4], example[5])
+dropped.extra_tables[0].rows = []
+t.check("the steps removed: outvoted", sc.verify("math", example, dropped, []).outvoted, 1)
+let reworded = screen.calculate(example[0], example[1], example[2], example[3], example[4], example[5])
+reworded.proof = "Exact."
+t.check("the proof line rewritten: outvoted", sc.verify("math", example, reworded, []).outvoted, 1)
+let small = []
+for e in ["1e-639 - sin(pi)", "ln(1/10^1000)", "root(log2(log(10, 10)), 3)", "round(pi, 4)", "-pi"] {
+    append(small, run(typed(e, "rad", "", "m", "ft"), []).status)
+}
+t.check("Genesis's cases: all verified (an error where no digits can be proved)", small, ["verified", "verified", "verified", "verified", "verified"])
 
 t.finish()
