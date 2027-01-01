@@ -19,8 +19,8 @@
   },
   {
    "path": "src/app/investments_screen.nova",
-   "sha256": "00cac1002a3e1e3742032f5e05c6d525a5a159641f55e6139ef8e0be4f0e0be8",
-   "bytes": 10204
+   "sha256": "b2fa41f62d05492a51dde4a9fcbea82c5e4d689067bd02ac81b9a9fec80e92b7",
+   "bytes": 11496
   },
   {
    "path": "src/app/loan_view.nova",
@@ -68,14 +68,29 @@
    "bytes": 2645
   },
   {
+   "path": "src/check/investment_check.nova",
+   "sha256": "d29b16f635b9bc39971c949bea3bbcc030646d785b5a98004a614571ef4c46d7",
+   "bytes": 26843
+  },
+  {
    "path": "src/check/loan_check.nova",
    "sha256": "d12dbebfc26db982afc2d1c640d2a1074716965013e8f6cc61b731a9692a6df2",
    "bytes": 9105
   },
   {
+   "path": "src/check/powers.nova",
+   "sha256": "a2c4726b968dd4129d643cdcbed3281f461ccaf8d6b2e00782d9a283c9cc1820",
+   "bytes": 5624
+  },
+  {
    "path": "src/check/self_check.nova",
-   "sha256": "2554e76fc78aafef3a7b25744b3645abe70951dd5956f11a937130dd1c077e6a",
-   "bytes": 29500
+   "sha256": "c877151834c54ad858c0ee4282ea66def874b6b1e16b2f21807b6a69155e16e8",
+   "bytes": 29680
+  },
+  {
+   "path": "src/check/series.nova",
+   "sha256": "c06d827ea7afc57ef6bde13eb5663ed14a5c74c836c3a3e5de3885f76ff3c7d1",
+   "bytes": 4789
   },
   {
    "path": "src/core/bounds.nova",
@@ -144,8 +159,8 @@
   },
   {
    "path": "src/host/app.py",
-   "sha256": "169ee6f936266d0940b1ee5aff2d2a0c2826a79bfa1c471478f7f4e75cee294b",
-   "bytes": 32310
+   "sha256": "d4244aad7ec790e1ac862053a24d5a8a1461fdd476ebc9bb93a2b54b30e3a3a8",
+   "bytes": 33453
   },
   {
    "path": "src/host/nova_runtime.py",

@@ -1,0 +1,850 @@
+# src/check/investment_check.nova - the Investments screen's self-check.
+#
+# Its annualized returns are irrational: a CAGR is (value / cost)^(365 /
+# days) - 1, and an XIRR is the root of sum c_i (1 + r)^(-d_i / 365). The
+# calculator (method 1) finds them with binary floats and shows each rounded
+# half-up to 0.01%. The check doesn't trust that rounding: methods 2 and 3
+# each PROVE, in whole numbers, which 0.01% the true return rounds to - that
+# it lies strictly between the two rounding edges of that percent - and so
+# find the percent themselves (Sean: "prove it's inside the rounding").
+#
+#   method 2 (powers.nova): whole-number powers and roots. A CAGR edge e is
+#     tested by comparing (1 + e)^days with (value / cost)^365; an XIRR edge
+#     by the sign of sum c_i t^(D - d_i) at t = (1 + e)^(1/365), bounded by
+#     a certified root. Starts from the percent shown.
+#   method 3 (series.nova): logarithms and exponentials by series with a
+#     proved tail. A CAGR is computed outright as exp(365 ln(value / cost) /
+#     days) - 1, to both its bounds; an XIRR edge is tested by the sign of
+#     sum c_i exp(-d_i ln(1 + e) / 365). Starts from its own estimate.
+#
+# Rational answers (a whole exponent, a perfect power, or dates a whole
+# number of years apart) are settled exactly, half-up ties included. Each
+# method also works out the cost and value totals itself (exact cents).
+# Precision rises from 30 to 240 digits until the proof goes through; an
+# answer it still can't place is an error for that method, never a guess.
+
+import "./powers.nova" as pw
+import "./series.nova" as se
+import "../app/parse_helpers.nova" as inputs
+
+let DIGITS = [30, 60, 120, 240]
+let LOWEST = -10000
+let HIGHEST = 104857600
+let EXACT_DIGITS = 3600
+
+def ceil_div(n, d) {
+    return 0 - ((0 - n) // d)
+}
+
+def half_up(n, d) {
+    if n >= 0 {
+        return (2 * n + d) // (2 * d)
+    }
+    return 0 - ((0 - 2 * n + d) // (2 * d))
+}
+
+def size(n) {
+    if n == 0 {
+        return 1
+    }
+    return len(str(abs(n)))
+}
+
+def gcd(a, b) {
+    let x = abs(a)
+    let y = abs(b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+
+# ================================================================ inputs
+# The positions as the screen reads them: lots with exact share counts,
+# per-position cost and value rounded once, per-lot costs for XIRR.
+def positions_of(typed) {
+    let rows = typed[0]
+    let as_of = inputs.date(typed[1], "as-of date")
+    let positions = []
+    let index = {}
+    for row in rows {
+        let empty = true
+        for cell in row {
+            if trim(cell) != "" {
+                empty = false
+            }
+        }
+        if not empty {
+            let symbol = upper(trim(row[0]))
+            # has_date, not a negative serial: 1969 and earlier are negative
+            let serial = 0
+            let has_date = trim(row[4]) != ""
+            if has_date {
+                serial = inputs.date(row[4], symbol + " purchase date")
+            }
+            let lot = {serial: serial, has_date: has_date, shares: inputs.shares(row[1], symbol), price: inputs.amount(row[2], symbol).minor}
+            if symbol in index {
+                append(positions[index[symbol]].lots, lot)
+            } else {
+                index[symbol] = len(positions)
+                append(positions, {symbol: symbol, lots: [lot], current: inputs.amount(row[3], symbol).minor})
+            }
+        }
+    }
+    let shares_den = pow(10, inputs.SHARES_SCALE)
+    for p in positions {
+        let cost_sum = 0
+        let shares_sum = 0
+        for lot in p.lots {
+            cost_sum = cost_sum + lot.shares.num * lot.price
+            shares_sum = shares_sum + lot.shares.num
+            lot["cost"] = half_up(lot.shares.num * lot.price, lot.shares.den)
+        }
+        p["cost"] = half_up(cost_sum, shares_den)
+        p["value"] = half_up(shares_sum * p.current, shares_den)
+    }
+    return {as_of: as_of, positions: positions}
+}
+
+# The flows of buying each lot at its cost and holding to as_of, grouped by
+# day: [[days since the first purchase, amount], ...] in date order.
+def dated_flows(lots, value, as_of) {
+    let first = as_of
+    for lot in lots {
+        if lot.serial < first {
+            first = lot.serial
+        }
+    }
+    let by_day = {}
+    let order = []
+    for lot in lots {
+        let key = str(lot.serial - first)
+        if not (key in by_day) {
+            by_day[key] = 0
+            append(order, lot.serial - first)
+        }
+        by_day[key] = by_day[key] - lot.cost
+    }
+    let last = str(as_of - first)
+    if not (last in by_day) {
+        by_day[last] = 0
+        append(order, as_of - first)
+    }
+    by_day[last] = by_day[last] + value
+    let flows = []
+    for day in sorted(order) {
+        if by_day[str(day)] != 0 {
+            append(flows, [day, by_day[str(day)]])
+        }
+    }
+    return flows
+}
+
+# What each method must find: per position "cagr" {cost, value, days},
+# "xirr" {flows}, "lost" (worth $0: exactly -100%) or "none"; and the same
+# for the portfolio.
+def questions(typed) {
+    let book = positions_of(typed)
+    let asks = []
+    let all_lots = []
+    let totals = {cost: 0, value: 0, dated: true, earliest: book.as_of}
+    for p in book.positions {
+        totals["cost"] = totals.cost + p.cost
+        totals["value"] = totals.value + p.value
+        let dated = true
+        let single = true
+        for lot in p.lots {
+            append(all_lots, lot)
+            if not lot.has_date {
+                dated = false
+                totals["dated"] = false
+            } else if lot.serial < totals.earliest {
+                totals["earliest"] = lot.serial
+            }
+            if lot.serial != p.lots[0].serial {
+                single = false
+            }
+        }
+        let ask = {kind: "none"}
+        if dated and p.cost > 0 {
+            if single {
+                let held = book.as_of - p.lots[0].serial
+                if held > 0 {
+                    ask = {kind: "cagr", cost: p.cost, value: p.value, days: held}
+                }
+            } else if p.value == 0 {
+                ask = {kind: "lost"}
+            } else {
+                ask = {kind: "xirr", flows: dated_flows(p.lots, p.value, book.as_of)}
+            }
+        }
+        append(asks, ask)
+    }
+    let whole = {kind: "none"}
+    if totals.dated and totals.cost > 0 and totals.earliest < book.as_of {
+        if totals.value == 0 {
+            whole = {kind: "lost"}
+        } else {
+            whole = {kind: "xirr", flows: dated_flows(all_lots, totals.value, book.as_of)}
+        }
+    }
+    return {asks: asks, whole: whole, cost: totals.cost, value: totals.value, book: book}
+}
+
+# ================================================================ finding the percent
+# The percent P (in 0.01%) whose rounding edges hold the true return, from
+# side(j), which proves whether the true rate is above (+1) or below (-1)
+# the edge (2j + 1) / 20000 between P = j and P = j + 1. P is the smallest j
+# with side(j) = -1, found from a start by doubling steps, then halving.
+def locate(side, start, floor_edge) {
+    let j = start
+    if j < LOWEST {
+        j = LOWEST
+    }
+    if j > HIGHEST {
+        j = HIGHEST
+    }
+    # above the top edge: too large to annualize, shown as "-"
+    if side(HIGHEST) > 0 {
+        return "-"
+    }
+    # below the bottom of XIRR's search (-99.99%): not shown either
+    if floor_edge(0) < 0 {
+        return "-"
+    }
+    let below = LOWEST - 1
+    let above = HIGHEST
+    let jump = 1
+    if side(j) < 0 {
+        above = j
+        let probe = j - jump
+        while probe > below and side(probe) < 0 {
+            above = probe
+            jump = 2 * jump
+            probe = above - jump
+        }
+        if probe > below {
+            below = probe
+        }
+    } else {
+        below = j
+        let probe = j + jump
+        while probe < above and side(probe) > 0 {
+            below = probe
+            jump = 2 * jump
+            probe = below + jump
+        }
+        if probe < above {
+            above = probe
+        }
+    }
+    while above - below > 1 {
+        let mid = (above + below) // 2
+        if side(mid) < 0 {
+            above = mid
+        } else {
+            below = mid
+        }
+    }
+    return above
+}
+
+# side() from a test at a rate a / b: the first precision that decides it.
+def decided(test, a, b, what) {
+    for digits in DIGITS {
+        let s = test(a, b, digits)
+        if s != 0 {
+            return s
+        }
+    }
+    throw("could not place the " + what + " on either side of " + str(a) + "/" + str(b))
+}
+
+# ================================================================ method 2
+# CAGR: at rate e = a / b, the true CAGR is above e exactly when
+# (1 + e)^days < (value / cost)^365.
+def cagr_test_2(q) {
+    let g = gcd(365, q.days)
+    let left_power = q.days // g
+    let right_power = 365 // g
+    def test(a, b, digits) {
+        if a + b <= 0 {
+            return 1
+        }
+        if left_power * size(a + b) + right_power * size(q.value + q.cost) < EXACT_DIGITS {
+            let left = pow(a + b, left_power) * pow(q.cost, right_power)
+            let right = pow(b, left_power) * pow(q.value, right_power)
+            if left < right {
+                return 1
+            }
+            if left > right {
+                return -1
+            }
+            # exactly on the edge: half-up puts it in the percent away from 0
+            # (the one above a positive edge, the one below a negative one)
+            if a > 0 {
+                return 1
+            }
+            return -1
+        }
+        let s = pw.sign(pw.sub(pw.power(pw.fraction(a + b, b, digits), left_power, digits), pw.power(pw.fraction(q.value, q.cost, digits), right_power, digits), digits))
+        return 0 - s
+    }
+    return test
+}
+
+# The sign the sum takes below the root: that of the latest nonzero flow.
+def sign_below(flows) {
+    let last = flows[len(flows) - 1][1]
+    if last > 0 {
+        return 1
+    }
+    return -1
+}
+
+def whole_years(flows) {
+    for f in flows {
+        if f[0] % 365 != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+# XIRR: at rate e = a / b, sum c_i (1 + e)^((D - d_i)/365) has the sign it
+# has below the root exactly when the true XIRR is above e.
+def xirr_test_2(flows) {
+    let top = flows[len(flows) - 1][0]
+    let below = sign_below(flows)
+    def test(a, b, digits) {
+        if a + b <= 0 {
+            return 1
+        }
+        let s = 0
+        if whole_years(flows) and (top // 365) * (size(a + b) + size(b)) < EXACT_DIGITS {
+            let years = top // 365
+            let total = 0
+            for f in flows {
+                let k = (top - f[0]) // 365
+                total = total + f[1] * pow(a + b, k) * pow(b, years - k)
+            }
+            if total > 0 {
+                s = 1
+            } else if total < 0 {
+                s = -1
+            } else if a > 0 {
+                return 1
+            } else {
+                return -1
+            }
+        } else {
+            let t = pw.root(a + b, b, 365, digits)
+            if not ("lo" in t) {
+                return 0
+            }
+            # Horner's rule over the gaps between days: the earliest flow
+            # has the highest power of t
+            let total = pw.exact(flows[0][1])
+            for i = 1 to len(flows) - 1 {
+                let gap = flows[i][0] - flows[i - 1][0]
+                total = pw.add(pw.mul(total, pw.power(t, gap, digits), digits), pw.exact(flows[i][1]), digits)
+            }
+            s = pw.sign(total)
+        }
+        if s == 0 {
+            return 0
+        }
+        if s == below {
+            return 1
+        }
+        return -1
+    }
+    return test
+}
+
+def method_2_percent(ask, hint) {
+    if ask.kind == "none" {
+        return "-"
+    }
+    if ask.kind == "lost" or (ask.kind == "cagr" and ask.value == 0) {
+        return 0 - 10000
+    }
+    let test = {}
+    let what = "CAGR"
+    if ask.kind == "cagr" {
+        test = cagr_test_2(ask)
+    } else {
+        test = xirr_test_2(ask.flows)
+        what = "XIRR"
+    }
+    def side(j) {
+        return decided(test, 2 * j + 1, 20000, what)
+    }
+    def floor_edge(unused) {
+        return decided(test, -9999, 10000, what)
+    }
+    let start = 0
+    if type(hint) == "number" {
+        start = hint
+    }
+    def no_floor(unused) {
+        return 1
+    }
+    if ask.kind == "cagr" {
+        return locate(side, start, no_floor)
+    }
+    return locate(side, start, floor_edge)
+}
+
+# ================================================================ method 3
+# guess^k == n, multiplying up and stopping as soon as it passes n.
+def power_is(guess, k, n) {
+    let p = 1
+    for i = 1 to k {
+        p = p * guess
+        if p > n {
+            return false
+        }
+    }
+    return p == n
+}
+
+# The whole k-th root of n when n is a perfect k-th power, else -1.
+def perfect_root(n, k) {
+    if n < 2 {
+        return n
+    }
+    let x = floor(pow(n, 1 / k))
+    for guess = x - 2 to x + 2 {
+        if guess >= 2 and power_is(guess, k, n) {
+            return guess
+        }
+    }
+    return -1
+}
+
+# CAGR outright: (value / cost)^(365 / days) - 1. Exact when the power is
+# rational; otherwise exp(365 ln(value / cost) / days) to both its bounds.
+def cagr_3(q) {
+    let g = gcd(365, q.days)
+    let up = 365 // g
+    let down = q.days // g
+    let common = gcd(q.value, q.cost)
+    let v = q.value // common
+    let c = q.cost // common
+    if down > 1 {
+        let rv = perfect_root(v, down)
+        let rc = perfect_root(c, down)
+        if rv >= 0 and rc >= 0 {
+            v = rv
+            c = rc
+            down = 1
+        }
+    }
+    if down == 1 and up * (size(v) + size(c)) < EXACT_DIGITS {
+        let exact_percent = half_up((pow(v, up) - pow(c, up)) * 10000, pow(c, up))
+        if exact_percent > HIGHEST {
+            return "-"
+        }
+        return exact_percent
+    }
+    for places in DIGITS {
+        let l = se.ln_scaled(q.value, q.cost, places)
+        let y = [l[0] * 365 // q.days, ceil_div(l[1] * 365, q.days)]
+        let grown = se.exp_scaled(y, places)
+        let scale = pow(10, places)
+        let low = half_up((grown[0] - scale) * 10000, scale)
+        let high = half_up((grown[1] - scale) * 10000, scale)
+        if low == high {
+            if low > HIGHEST {
+                return "-"
+            }
+            return low
+        }
+    }
+    throw("could not place the CAGR inside one 0.01%")
+}
+
+# XIRR: at rate e = a / b, sum c_i exp(-d_i ln(1 + e) / 365).
+def xirr_test_3(flows) {
+    let below = sign_below(flows)
+    def test(a, b, places) {
+        if a + b <= 0 {
+            return 1
+        }
+        let s = 0
+        if whole_years(flows) and (flows[len(flows) - 1][0] // 365) * (size(a + b) + size(b)) < EXACT_DIGITS {
+            # (1 + e)^(-years): times (a + b)^Y b^(-Y), a positive factor
+            let years = flows[len(flows) - 1][0] // 365
+            let total = 0
+            for f in flows {
+                let k = f[0] // 365
+                total = total + f[1] * pow(a + b, years - k) * pow(b, k)
+            }
+            if total == 0 {
+                if a > 0 {
+                    return 1
+                }
+                return -1
+            }
+            s = 1
+            if total < 0 {
+                s = -1
+            }
+        } else {
+            let l = se.ln_scaled(a + b, b, places)
+            let lo = 0
+            let hi = 0
+            for f in flows {
+                # -d ln(1 + e) / 365 over ln(1 + e) in [l0, l1], d >= 0
+                let y = [0 - ceil_div(f[0] * l[1], 365), 0 - (f[0] * l[0] // 365)]
+                let e = se.exp_scaled(y, places)
+                if f[1] >= 0 {
+                    lo = lo + f[1] * e[0]
+                    hi = hi + f[1] * e[1]
+                } else {
+                    lo = lo + f[1] * e[1]
+                    hi = hi + f[1] * e[0]
+                }
+            }
+            if lo > 0 {
+                s = 1
+            } else if hi < 0 {
+                s = -1
+            } else {
+                return 0
+            }
+        }
+        if s == below {
+            return 1
+        }
+        return -1
+    }
+    return test
+}
+
+# Its own first estimate of an XIRR: Newton's method in floats (only a
+# starting point for the proof; a poor one costs time, never correctness).
+def estimate(flows) {
+    # start from the growth of money in over money out, over half the span
+    let paid = 0
+    let back = 0
+    for fl in flows {
+        if fl[1] < 0 {
+            paid = paid - fl[1]
+        } else {
+            back = back + fl[1]
+        }
+    }
+    let span = flows[len(flows) - 1][0] / 730
+    let r = 0.05
+    if paid > 0 and back > 0 and span > 0 {
+        r = pow(back / paid, 1 / span) - 1
+    }
+    if r > 10000 {
+        r = 10000
+    }
+    if r < -0.999 {
+        r = -0.999
+    }
+    for i = 1 to 60 {
+        let f = 0
+        let df = 0
+        for fl in flows {
+            let t = fl[0] / 365
+            let factor = pow(1 + r, 0 - t)
+            f = f + fl[1] * factor
+            df = df - t * fl[1] * factor / (1 + r)
+        }
+        if df == 0 {
+            return floor(r * 10000 + 0.5)
+        }
+        let next_r = r - f / df
+        if next_r <= -0.9999 {
+            next_r = (r - 0.9999) / 2
+        }
+        if next_r > 10000 {
+            next_r = 10000
+        }
+        if abs(next_r - r) < 0.000000000001 {
+            return floor(next_r * 10000 + 0.5)
+        }
+        r = next_r
+    }
+    return floor(r * 10000 + 0.5)
+}
+
+def method_3_percent(ask) {
+    if ask.kind == "none" {
+        return "-"
+    }
+    if ask.kind == "lost" or (ask.kind == "cagr" and ask.value == 0) {
+        return 0 - 10000
+    }
+    if ask.kind == "cagr" {
+        return cagr_3(ask)
+    }
+    let test = xirr_test_3(ask.flows)
+    def side(j) {
+        return decided(test, 2 * j + 1, 20000, "XIRR")
+    }
+    def floor_edge(unused) {
+        return decided(test, -9999, 10000, "XIRR")
+    }
+    return locate(side, estimate(ask.flows), floor_edge)
+}
+
+# ================================================================ every shown figure
+# The positions table, the totals and the allocation, worked out exactly
+# twice: method 2 sums each position's lots as one fraction and hands the
+# leftover basis points out in value order; method 3 counts each lot's whole
+# cents and remainders separately and gives each holding its basis point by
+# counting how many holdings outrank it. Percentages: half-up, "-" for none.
+let SHARES_SHOWN = 1000000
+
+def gain_percent(gain, cost) {
+    if cost <= 0 {
+        return "-"
+    }
+    return half_up(gain * 10000, cost)
+}
+
+def table_2(book) {
+    let rows = []
+    let worths = []
+    let total = {cost: 0, value: 0}
+    for p in book.positions {
+        let exact_cost = 0
+        let shares = 0
+        for lot in p.lots {
+            exact_cost = exact_cost + lot.shares.num * lot.price
+            shares = shares + lot.shares.num
+        }
+        let cost = half_up(exact_cost, SHARES_SHOWN)
+        let value = half_up(shares * p.current, SHARES_SHOWN)
+        append(rows, [p.symbol, shares, half_up(exact_cost, shares), cost, p.current, value, value - cost, gain_percent(value - cost, cost)])
+        append(worths, [p.symbol, value])
+        total["cost"] = total.cost + cost
+        total["value"] = total.value + value
+    }
+    let weights = []
+    if total.value > 0 {
+        # value order, ties in input order
+        let order = []
+        for i = 0 to len(worths) - 1 {
+            append(order, i)
+            let j = len(order) - 1
+            while j > 0 and worths[order[j - 1]][1] < worths[order[j]][1] {
+                let held = order[j]
+                order[j] = order[j - 1]
+                order[j - 1] = held
+                j = j - 1
+            }
+        }
+        let given = 0
+        let parts = []
+        for i in order {
+            let bp = worths[i][1] * 10000 // total.value
+            given = given + bp
+            append(parts, {at: i, bp: bp, rest: worths[i][1] * 10000 % total.value, extra: 0})
+        }
+        for point = 1 to 10000 - given {
+            let best = -1
+            for k = 0 to len(parts) - 1 {
+                if parts[k].extra == 0 and (best < 0 or parts[k].rest > parts[best].rest) {
+                    best = k
+                }
+            }
+            parts[best]["extra"] = 1
+        }
+        for part in parts {
+            append(weights, [worths[part.at][0], worths[part.at][1], part.bp + part.extra])
+        }
+    } else {
+        for v in worths {
+            append(weights, [v[0], 0, "-"])
+        }
+    }
+    return {rows: rows, weights: weights, cost: total.cost, value: total.value, gain: total.value - total.cost, gain_pct: gain_percent(total.value - total.cost, total.cost)}
+}
+
+def table_3(book) {
+    let rows = []
+    let holdings = []
+    let total = {cost: 0, value: 0}
+    for p in book.positions {
+        # whole cents lot by lot, the fractions of a cent carried alongside
+        let cents = 0
+        let carry = 0
+        let shares = 0
+        for lot in p.lots {
+            let product = lot.shares.num * lot.price
+            cents = cents + product // SHARES_SHOWN
+            carry = carry + product % SHARES_SHOWN
+            shares = shares + lot.shares.num
+        }
+        cents = cents + carry // SHARES_SHOWN
+        carry = carry % SHARES_SHOWN
+        let cost = cents
+        if 2 * carry >= SHARES_SHOWN {
+            cost = cents + 1
+        }
+        let exact_cost = cents * SHARES_SHOWN + carry
+        let average = exact_cost // shares
+        if 2 * (exact_cost % shares) >= shares {
+            average = average + 1
+        }
+        let worth = shares * p.current
+        let value = worth // SHARES_SHOWN
+        if 2 * (worth % SHARES_SHOWN) >= SHARES_SHOWN {
+            value = value + 1
+        }
+        let pct = "-"
+        if cost > 0 {
+            pct = half_up((value - cost) * 10000, cost)
+        }
+        append(rows, [p.symbol, shares, average, cost, p.current, value, value - cost, pct])
+        append(holdings, {symbol: p.symbol, value: value})
+        total["cost"] = total.cost + cost
+        total["value"] = total.value + value
+    }
+    let weights = []
+    if total.value > 0 {
+        let n = len(holdings)
+        let floors = []
+        let rests = []
+        let handed = 0
+        for h in holdings {
+            append(floors, h.value * 10000 // total.value)
+            append(rests, h.value * 10000 % total.value)
+            handed = handed + h.value * 10000 // total.value
+        }
+        let leftover = 10000 - handed
+        # holding i's place in the table and whether it gets a leftover point:
+        # count the holdings ahead of it (larger value, or equal and earlier)
+        # and those outranking it for points (larger remainder, or equal and
+        # ahead in the table)
+        let place = []
+        for i = 0 to n - 1 {
+            let ahead = 0
+            for j = 0 to n - 1 {
+                if holdings[j].value > holdings[i].value or (holdings[j].value == holdings[i].value and j < i) {
+                    ahead = ahead + 1
+                }
+            }
+            append(place, ahead)
+        }
+        let slots = []
+        for i = 0 to n - 1 {
+            append(slots, [])
+        }
+        for i = 0 to n - 1 {
+            let outranked = 0
+            for j = 0 to n - 1 {
+                if rests[j] > rests[i] or (rests[j] == rests[i] and place[j] < place[i]) {
+                    outranked = outranked + 1
+                }
+            }
+            let bp = floors[i]
+            if outranked < leftover {
+                bp = bp + 1
+            }
+            slots[place[i]] = [holdings[i].symbol, holdings[i].value, bp]
+        }
+        weights = slots
+    } else {
+        for h in holdings {
+            append(weights, [h.symbol, 0, "-"])
+        }
+    }
+    let gain = total.value - total.cost
+    let gain_pct = "-"
+    if total.cost > 0 {
+        gain_pct = half_up(gain * 10000, total.cost)
+    }
+    return {rows: rows, weights: weights, cost: total.cost, value: total.value, gain: gain, gain_pct: gain_pct}
+}
+
+# ================================================================ the three methods
+def shown_percent(cell) {
+    if type(cell) == "dict" and "value" in cell {
+        if cell.scale != 2 {
+            throw("a percentage isn't shown to 0.01%")
+        }
+        return cell.value
+    }
+    return "-"
+}
+
+def shown_shares(cell) {
+    if cell.scale != 6 {
+        throw("shares aren't shown to 6 decimals")
+    }
+    return cell.value
+}
+
+# Method 1: every figure the screen shows, as shown.
+def shown(result) {
+    let rows = []
+    let returns = []
+    for row in result.rows {
+        append(rows, [row[0], shown_shares(row[1]), row[2], row[3], row[4], row[5], row[6], shown_percent(row[7])])
+        append(returns, shown_percent(row[8]))
+    }
+    let weights = []
+    for w in result.extra_tables[0].rows {
+        append(weights, [w[0], w[1], shown_percent(w[2])])
+    }
+    return {total_cost: result.total_cost, total_value: result.total_value, total_gain: result.total_gain, total_gain_pct: shown_percent(result.total_gain_pct), rows: rows, weights: weights, returns: returns, portfolio: shown_percent(result.portfolio_return)}
+}
+
+def answer_of(table) {
+    return {total_cost: table.cost, total_value: table.value, total_gain: table.gain, total_gain_pct: table.gain_pct, rows: table.rows, weights: table.weights, returns: [], portfolio: "-"}
+}
+
+export def methods(typed, result) {
+    let first = {}
+    try {
+        first = shown(result)
+    } catch problem {
+        first = {error: "display: " + str(problem)}
+    }
+    let hints = {returns: [], portfolio: "-"}
+    if not ("error" in first) {
+        hints = first
+    }
+    let out = [first]
+    let asks = {}
+    try {
+        asks = questions(typed)
+    } catch problem {
+        return [first, {error: "inputs: " + str(problem)}, {error: "inputs: " + str(problem)}]
+    }
+    try {
+        let second = answer_of(table_2(asks.book))
+        for i = 0 to len(asks.asks) - 1 {
+            let hint = "-"
+            if i < len(hints.returns) {
+                hint = hints.returns[i]
+            }
+            append(second.returns, method_2_percent(asks.asks[i], hint))
+        }
+        second["portfolio"] = method_2_percent(asks.whole, hints.portfolio)
+        append(out, second)
+    } catch problem {
+        append(out, {error: "powers: " + str(problem)})
+    }
+    try {
+        let third = answer_of(table_3(asks.book))
+        for ask in asks.asks {
+            append(third.returns, method_3_percent(ask))
+        }
+        third["portfolio"] = method_3_percent(asks.whole)
+        append(out, third)
+    } catch problem {
+        append(out, {error: "series: " + str(problem)})
+    }
+    return out
+}

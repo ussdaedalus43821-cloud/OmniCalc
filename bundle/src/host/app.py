@@ -305,8 +305,16 @@ SELF_CHECK_FIELDS = {
     "tip": [("tip", "Tip", "money"), ("total", "Total", "money"), ("shares", "Each person pays", "money_list")],
     "sales_tax": [("tax", "Sales tax", "money"), ("total", "Total", "money")],
     "percentage": [("value", "Result", "scaled"), ("exact", "Exact", "text"), ("direction", "Direction", "text")],
+    "investments": [("total_cost", "Cost basis", "money"), ("total_value", "Value", "money"),
+                    ("total_gain", "Gain", "money"), ("total_gain_pct", "Gain %", "percent"),
+                    ("returns", "Annualized returns", "percent_list"), ("portfolio", "Portfolio return", "percent")],
 }
 METHOD_DESCRIPTIONS = {1: "the calculator's formula", 2: "a step-by-step replay", 3: "a backward check"}
+# Screens whose methods 2 and 3 are proofs rather than a replay and a backward check.
+SCREEN_METHOD_DESCRIPTIONS = {
+    "investments": {1: "the calculator's formula", 2: "a proof by whole-number powers and roots",
+                    3: "a proof by logarithms and exponentials"},
+}
 SELF_CHECK_LOG = os.path.join(os.path.expanduser("~"), ".omnicalc", "self-check.log")
 REPORT_URL = "https://github.com/ussdaedalus43821-cloud/OmniCalc/issues/new"
 
@@ -325,7 +333,9 @@ def self_check(screen_key, inputs, result, faults=()):
         _engines["__self_check__"] = (nova, novalang.NovaLangError)
     nova, error_type = _engines["__self_check__"]
     try:
-        return nova.call("verify", screen_key, list(inputs), result, list(faults))
+        check = nova.call("verify", screen_key, list(inputs), result, list(faults))
+        check["screen"] = screen_key
+        return check
     except error_type as error:
         return {"status": "failed", "answer": {}, "agreeing": [], "outvoted": 0,
                 "methods": [{"error": str(error)}], "method_names": ["self-check"]}
@@ -349,11 +359,22 @@ def check_lines(screen_key, answer, scale, money=None):
             lines.append((label, ", ".join(money(item) for item in answer[key])))
         elif kind == "scaled":
             lines.append((label, format_minor(answer[key], answer["scale"])))
+        elif kind == "percent":
+            lines.append((label, percent_text(answer[key])))
+        elif kind == "percent_list":
+            lines.append((label, ", ".join(percent_text(item) for item in answer[key])))
         elif answer[key] is True or answer[key] is False:
             lines.append((label, "yes" if answer[key] else "no"))
         elif answer[key] != "":
             lines.append((label, str(answer[key])))
     return lines
+
+
+def percent_text(hundredths):
+    """A return in 0.01% units as text, or the "-" shown when there is none."""
+    if hundredths == "-":
+        return "-"
+    return format_minor(hundredths, 2) + "%"
 
 
 def check_summary(check):
@@ -362,7 +383,8 @@ def check_summary(check):
         return "Checked three independent ways: all three agree."
     if check["status"] == "majority":
         return ("Two of three independent checks agree on this answer; the third, {}, got a different result. "
-                "The answer shown is the one two agree on.").format(METHOD_DESCRIPTIONS[check["outvoted"]])
+                "The answer shown is the one two agree on.").format(
+                    SCREEN_METHOD_DESCRIPTIONS.get(check.get("screen"), METHOD_DESCRIPTIONS)[check["outvoted"]])
     return "This result failed its self-check: the three independent methods don't agree, so no number is shown."
 
 

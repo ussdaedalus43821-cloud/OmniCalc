@@ -1,0 +1,162 @@
+# src/check/series.nova - method 3's toolkit for irrational answers: proofs
+# by LOGARITHMS AND EXPONENTIALS, summed as series with a proved bound on
+# everything left out (Sean: "prove it's inside the rounding", 2027-01-01).
+#
+# A value is an interval [lo, hi] of whole numbers at a fixed scale S =
+# 10^places: it stands for every real v with lo / S <= v <= hi / S. Each
+# step rounds lo down and hi up, and each series adds a bound on its tail,
+# so the true value is always inside. No floats decide anything.
+#
+#   ln(x)  = k ln 2 + 2 atanh(z),  z = (m - 1) / (m + 1),  m = x / 2^k near 1
+#            atanh(z) = z + z^3/3 + z^5/5 + ..., tail below 2 x the next term
+#   exp(y) = (exp(y / 2^s))^(2^s), |y / 2^s| <= 1/2, by its Taylor series,
+#            tail below 2 x the next term
+#
+# Shared with nothing: method 2 (powers.nova) proves the same answers with
+# whole-number powers and roots, and the calculator (method 1) uses floats.
+
+def ceil_div(n, d) {
+    return 0 - ((0 - n) // d)
+}
+
+def bits(n) {
+    let count = 0
+    let m = n
+    while m >= 1024 {
+        m = m // 1024
+        count = count + 10
+    }
+    while m >= 1 {
+        m = m // 2
+        count = count + 1
+    }
+    return count
+}
+
+# atanh(a / b) x S for a rational |a / b| <= 1/3, as [lo, hi].
+def atanh_scaled(a, b, scale) {
+    let lo = scale * a // b
+    let hi = ceil_div(scale * a, b)
+    let power_lo = lo
+    let power_hi = hi
+    let sum_lo = lo
+    let sum_hi = hi
+    let aa = a * a
+    let bb = b * b
+    let k = 1
+    let going = true
+    while going {
+        # z^(2k+1) from z^(2k-1): times the positive z^2 = aa / bb
+        power_lo = power_lo * aa // bb
+        power_hi = ceil_div(power_hi * aa, bb)
+        let biggest = abs(power_lo)
+        if abs(power_hi) > biggest {
+            biggest = abs(power_hi)
+        }
+        if biggest <= 1 {
+            going = false
+        } else {
+            sum_lo = sum_lo + power_lo // (2 * k + 1)
+            sum_hi = sum_hi + ceil_div(power_hi, 2 * k + 1)
+            k = k + 1
+        }
+    }
+    # the rest is at most |z|^(2k+1) / (1 - z^2) < 2 units
+    return [sum_lo - 3, sum_hi + 3]
+}
+
+# ln(p / q) x S for whole p, q > 0, as [lo, hi].
+export def ln_scaled(p, q, places) {
+    let guard = 6
+    let scale = pow(10, places + guard)
+    # m = p / (q 2^k) within [2/3, 4/3]
+    let k = bits(p) - bits(q)
+    let top = p
+    let bottom = q
+    if k > 0 {
+        bottom = q * pow(2, k)
+    } else if k < 0 {
+        top = p * pow(2, 0 - k)
+    }
+    while 3 * top > 4 * bottom {
+        bottom = 2 * bottom
+        k = k + 1
+    }
+    while 3 * top < 2 * bottom {
+        top = 2 * top
+        k = k - 1
+    }
+    let part = atanh_scaled(top - bottom, top + bottom, scale)
+    let out = [2 * part[0], 2 * part[1]]
+    if k != 0 {
+        let ln2 = atanh_scaled(1, 3, scale)
+        let twice = [2 * ln2[0], 2 * ln2[1]]
+        if k > 0 {
+            out = [out[0] + k * twice[0], out[1] + k * twice[1]]
+        } else {
+            out = [out[0] + k * twice[1], out[1] + k * twice[0]]
+        }
+    }
+    let g = pow(10, guard)
+    return [out[0] // g, ceil_div(out[1], g)]
+}
+
+# exp(y / S) x S for a whole y, as [lo, hi] (exp is positive: lo >= 0).
+def exp_point(y, places) {
+    let halvings = 0
+    let magnitude = abs(y)
+    let scale = pow(10, places)
+    while 2 * magnitude > scale {
+        magnitude = ceil_div(magnitude, 2)
+        halvings = halvings + 1
+    }
+    # each squaring doubles the relative error: guard digits for that
+    let guard = halvings // 3 + 4
+    let work = places + guard
+    let big = pow(10, work)
+    let w_num = y * pow(10, guard)
+    let w_den = pow(2, halvings)
+    # Taylor terms u_j = big * w^j / j!, w = w_num / (w_den * big)
+    let term_lo = big
+    let term_hi = big
+    let sum_lo = big
+    let sum_hi = big
+    let j = 0
+    let going = true
+    while going {
+        j = j + 1
+        let d = w_den * big * j
+        let a = term_lo * w_num
+        let b = term_hi * w_num
+        if w_num >= 0 {
+            term_lo = a // d
+            term_hi = ceil_div(b, d)
+        } else {
+            term_lo = b // d
+            term_hi = ceil_div(a, d)
+        }
+        sum_lo = sum_lo + term_lo
+        sum_hi = sum_hi + term_hi
+        if abs(term_lo) <= 1 and abs(term_hi) <= 1 {
+            going = false
+        }
+    }
+    let lo = sum_lo - 4
+    let hi = sum_hi + 4
+    if lo < 0 {
+        lo = 0
+    }
+    for i = 1 to halvings {
+        lo = lo * lo // big
+        hi = ceil_div(hi * hi, big)
+    }
+    let g = pow(10, guard)
+    return [lo // g, ceil_div(hi, g)]
+}
+
+# exp of an interval [lo, hi] (scaled by S): exp is increasing.
+export def exp_scaled(interval, places) {
+    let low = exp_point(interval[0], places)
+    let high = exp_point(interval[1], places)
+    return [low[0], high[1]]
+}

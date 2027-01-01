@@ -27,6 +27,7 @@
 # tests use it to break each method in turn.
 
 import "./loan_check.nova" as loans
+import "./investment_check.nova" as investments
 import "../app/parse_helpers.nova" as inputs
 import "../core/parse.nova" as parse
 import "../core/rates.nova" as rates
@@ -34,7 +35,7 @@ import "../core/rates.nova" as rates
 let MICRO = rates.MICRO
 let METHOD_NAMES = ["formula", "replay", "backward"]
 
-export let SCREENS = ["mortgage", "auto_loan", "tip", "sales_tax", "percentage"]
+export let SCREENS = ["mortgage", "auto_loan", "tip", "sales_tax", "percentage", "investments"]
 
 def blank_is_zero(text) {
     if trim(text) == "" {
@@ -710,7 +711,7 @@ def percentage_methods(typed, result) {
 
 # ================================================================ the vote
 
-let FIRST_NUMBER = {mortgage: "payment", auto_loan: "payment", tip: "tip", sales_tax: "tax", percentage: "value"}
+let FIRST_NUMBER = {mortgage: "payment", auto_loan: "payment", tip: "tip", sales_tax: "tax", percentage: "value", investments: "total_value"}
 
 def methods_for(screen, typed, result) {
     if screen == "mortgage" {
@@ -727,6 +728,9 @@ def methods_for(screen, typed, result) {
     }
     if screen == "percentage" {
         return percentage_methods(typed, result)
+    }
+    if screen == "investments" {
+        return investments.methods(typed, result)
     }
     throw("self_check: no self-check for " + str(screen))
 }
