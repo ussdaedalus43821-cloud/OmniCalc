@@ -137,8 +137,13 @@ export def calculate(rows, as_of_text) {
             if symbol == "" {
                 throw("parse: position row " + str(i + 1) + " needs a symbol")
             }
-            let date_serial = -1
+            # A date is present or not (has_date): serials before 1970-01-01
+            # are negative, so a serial can't double as "no date" (Genesis,
+            # PR 23: a 1969 purchase lost its return).
+            let date_serial = 0
+            let has_date = false
             if trim(row[4]) != "" {
+                has_date = true
                 date_serial = inputs.date(row[4], symbol + " purchase date")
                 if date_serial > as_of {
                     throw("parse: " + symbol + " purchase date is after the as-of date")
@@ -146,7 +151,7 @@ export def calculate(rows, as_of_text) {
             } else {
                 all_dated["yes"] = false
             }
-            let lot = {date_serial: date_serial, shares: inputs.shares(row[1], symbol + " shares"), price_per_share: inputs.amount(row[2], symbol + " cost per share")}
+            let lot = {date_serial: date_serial, has_date: has_date, shares: inputs.shares(row[1], symbol + " shares"), price_per_share: inputs.amount(row[2], symbol + " cost per share")}
             let price = inputs.amount(row[3], symbol + " current price")
             if symbol in index {
                 let position = positions[index[symbol]]
@@ -182,18 +187,18 @@ export def calculate(rows, as_of_text) {
             gain_pct = {value: money.round_half_up(gain * 100 * pow(10, PERCENT_SCALE), basis.cost.minor), scale: PERCENT_SCALE}
         }
         let annualized = {}
-        let dated = {yes: true, single_date: position.lots[0].date_serial}
+        let dated = {yes: true, single: true, single_date: position.lots[0].date_serial}
         for lot in position.lots {
-            if lot.date_serial < 0 {
+            if not lot.has_date {
                 dated["yes"] = false
             }
             if lot.date_serial != dated.single_date {
-                dated["single_date"] = -2
+                dated["single"] = false
             }
             append(portfolio_lots, lot)
         }
         if dated.yes and basis.cost.minor > 0 {
-            if dated.single_date >= 0 {
+            if dated.single {
                 let days = as_of - dated.single_date
                 if days > 0 {
                     annualized = percent_of_rate(inv.cagr(basis.cost, value, {num: days, den: 365}).rate)

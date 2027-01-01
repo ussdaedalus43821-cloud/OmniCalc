@@ -78,11 +78,13 @@ def positions_of(typed) {
         }
         if not empty {
             let symbol = upper(trim(row[0]))
-            let serial = -1
-            if trim(row[4]) != "" {
+            # has_date, not a negative serial: 1969 and earlier are negative
+            let serial = 0
+            let has_date = trim(row[4]) != ""
+            if has_date {
                 serial = inputs.date(row[4], symbol + " purchase date")
             }
-            let lot = {serial: serial, shares: inputs.shares(row[1], symbol), price: inputs.amount(row[2], symbol).minor}
+            let lot = {serial: serial, has_date: has_date, shares: inputs.shares(row[1], symbol), price: inputs.amount(row[2], symbol).minor}
             if symbol in index {
                 append(positions[index[symbol]].lots, lot)
             } else {
@@ -152,24 +154,25 @@ def questions(typed) {
         totals["cost"] = totals.cost + p.cost
         totals["value"] = totals.value + p.value
         let dated = true
-        let single = p.lots[0].serial
+        let single = true
         for lot in p.lots {
             append(all_lots, lot)
-            if lot.serial < 0 {
+            if not lot.has_date {
                 dated = false
                 totals["dated"] = false
             } else if lot.serial < totals.earliest {
                 totals["earliest"] = lot.serial
             }
-            if lot.serial != single {
-                single = -2
+            if lot.serial != p.lots[0].serial {
+                single = false
             }
         }
         let ask = {kind: "none"}
         if dated and p.cost > 0 {
-            if single >= 0 {
-                if book.as_of - single > 0 {
-                    ask = {kind: "cagr", cost: p.cost, value: p.value, days: book.as_of - single}
+            if single {
+                let held = book.as_of - p.lots[0].serial
+                if held > 0 {
+                    ask = {kind: "cagr", cost: p.cost, value: p.value, days: held}
                 }
             } else if p.value == 0 {
                 ask = {kind: "lost"}
@@ -187,7 +190,7 @@ def questions(typed) {
             whole = {kind: "xirr", flows: dated_flows(all_lots, totals.value, book.as_of)}
         }
     }
-    return {asks: asks, whole: whole, cost: totals.cost, value: totals.value}
+    return {asks: asks, whole: whole, cost: totals.cost, value: totals.value, book: book}
 }
 
 # ================================================================ finding the percent
@@ -593,45 +596,248 @@ def method_3_percent(ask) {
     return locate(side, estimate(ask.flows), floor_edge)
 }
 
+# ================================================================ every shown figure
+# The positions table, the totals and the allocation, worked out exactly
+# twice: method 2 sums each position's lots as one fraction and hands the
+# leftover basis points out in value order; method 3 counts each lot's whole
+# cents and remainders separately and gives each holding its basis point by
+# counting how many holdings outrank it. Percentages: half-up, "-" for none.
+let SHARES_SHOWN = 1000000
+
+def gain_percent(gain, cost) {
+    if cost <= 0 {
+        return "-"
+    }
+    return half_up(gain * 10000, cost)
+}
+
+def table_2(book) {
+    let rows = []
+    let worths = []
+    let total = {cost: 0, value: 0}
+    for p in book.positions {
+        let exact_cost = 0
+        let shares = 0
+        for lot in p.lots {
+            exact_cost = exact_cost + lot.shares.num * lot.price
+            shares = shares + lot.shares.num
+        }
+        let cost = half_up(exact_cost, SHARES_SHOWN)
+        let value = half_up(shares * p.current, SHARES_SHOWN)
+        append(rows, [p.symbol, shares, half_up(exact_cost, shares), cost, p.current, value, value - cost, gain_percent(value - cost, cost)])
+        append(worths, [p.symbol, value])
+        total["cost"] = total.cost + cost
+        total["value"] = total.value + value
+    }
+    let weights = []
+    if total.value > 0 {
+        # value order, ties in input order
+        let order = []
+        for i = 0 to len(worths) - 1 {
+            append(order, i)
+            let j = len(order) - 1
+            while j > 0 and worths[order[j - 1]][1] < worths[order[j]][1] {
+                let held = order[j]
+                order[j] = order[j - 1]
+                order[j - 1] = held
+                j = j - 1
+            }
+        }
+        let given = 0
+        let parts = []
+        for i in order {
+            let bp = worths[i][1] * 10000 // total.value
+            given = given + bp
+            append(parts, {at: i, bp: bp, rest: worths[i][1] * 10000 % total.value, extra: 0})
+        }
+        for point = 1 to 10000 - given {
+            let best = -1
+            for k = 0 to len(parts) - 1 {
+                if parts[k].extra == 0 and (best < 0 or parts[k].rest > parts[best].rest) {
+                    best = k
+                }
+            }
+            parts[best]["extra"] = 1
+        }
+        for part in parts {
+            append(weights, [worths[part.at][0], worths[part.at][1], part.bp + part.extra])
+        }
+    } else {
+        for v in worths {
+            append(weights, [v[0], 0, "-"])
+        }
+    }
+    return {rows: rows, weights: weights, cost: total.cost, value: total.value, gain: total.value - total.cost, gain_pct: gain_percent(total.value - total.cost, total.cost)}
+}
+
+def table_3(book) {
+    let rows = []
+    let holdings = []
+    let total = {cost: 0, value: 0}
+    for p in book.positions {
+        # whole cents lot by lot, the fractions of a cent carried alongside
+        let cents = 0
+        let carry = 0
+        let shares = 0
+        for lot in p.lots {
+            let product = lot.shares.num * lot.price
+            cents = cents + product // SHARES_SHOWN
+            carry = carry + product % SHARES_SHOWN
+            shares = shares + lot.shares.num
+        }
+        cents = cents + carry // SHARES_SHOWN
+        carry = carry % SHARES_SHOWN
+        let cost = cents
+        if 2 * carry >= SHARES_SHOWN {
+            cost = cents + 1
+        }
+        let exact_cost = cents * SHARES_SHOWN + carry
+        let average = exact_cost // shares
+        if 2 * (exact_cost % shares) >= shares {
+            average = average + 1
+        }
+        let worth = shares * p.current
+        let value = worth // SHARES_SHOWN
+        if 2 * (worth % SHARES_SHOWN) >= SHARES_SHOWN {
+            value = value + 1
+        }
+        let pct = "-"
+        if cost > 0 {
+            pct = half_up((value - cost) * 10000, cost)
+        }
+        append(rows, [p.symbol, shares, average, cost, p.current, value, value - cost, pct])
+        append(holdings, {symbol: p.symbol, value: value})
+        total["cost"] = total.cost + cost
+        total["value"] = total.value + value
+    }
+    let weights = []
+    if total.value > 0 {
+        let n = len(holdings)
+        let floors = []
+        let rests = []
+        let handed = 0
+        for h in holdings {
+            append(floors, h.value * 10000 // total.value)
+            append(rests, h.value * 10000 % total.value)
+            handed = handed + h.value * 10000 // total.value
+        }
+        let leftover = 10000 - handed
+        # holding i's place in the table and whether it gets a leftover point:
+        # count the holdings ahead of it (larger value, or equal and earlier)
+        # and those outranking it for points (larger remainder, or equal and
+        # ahead in the table)
+        let place = []
+        for i = 0 to n - 1 {
+            let ahead = 0
+            for j = 0 to n - 1 {
+                if holdings[j].value > holdings[i].value or (holdings[j].value == holdings[i].value and j < i) {
+                    ahead = ahead + 1
+                }
+            }
+            append(place, ahead)
+        }
+        let slots = []
+        for i = 0 to n - 1 {
+            append(slots, [])
+        }
+        for i = 0 to n - 1 {
+            let outranked = 0
+            for j = 0 to n - 1 {
+                if rests[j] > rests[i] or (rests[j] == rests[i] and place[j] < place[i]) {
+                    outranked = outranked + 1
+                }
+            }
+            let bp = floors[i]
+            if outranked < leftover {
+                bp = bp + 1
+            }
+            slots[place[i]] = [holdings[i].symbol, holdings[i].value, bp]
+        }
+        weights = slots
+    } else {
+        for h in holdings {
+            append(weights, [h.symbol, 0, "-"])
+        }
+    }
+    let gain = total.value - total.cost
+    let gain_pct = "-"
+    if total.cost > 0 {
+        gain_pct = half_up(gain * 10000, total.cost)
+    }
+    return {rows: rows, weights: weights, cost: total.cost, value: total.value, gain: gain, gain_pct: gain_pct}
+}
+
 # ================================================================ the three methods
 def shown_percent(cell) {
     if type(cell) == "dict" and "value" in cell {
         if cell.scale != 2 {
-            throw("a return isn't shown to 0.01%")
+            throw("a percentage isn't shown to 0.01%")
         }
         return cell.value
     }
     return "-"
 }
 
-export def methods(typed, result) {
-    let shown = {total_cost: result.total_cost, total_value: result.total_value, returns: [], portfolio: shown_percent(result.portfolio_return)}
-    for row in result.rows {
-        append(shown.returns, shown_percent(row[8]))
+def shown_shares(cell) {
+    if cell.scale != 6 {
+        throw("shares aren't shown to 6 decimals")
     }
-    let out = [shown]
+    return cell.value
+}
+
+# Method 1: every figure the screen shows, as shown.
+def shown(result) {
+    let rows = []
+    let returns = []
+    for row in result.rows {
+        append(rows, [row[0], shown_shares(row[1]), row[2], row[3], row[4], row[5], row[6], shown_percent(row[7])])
+        append(returns, shown_percent(row[8]))
+    }
+    let weights = []
+    for w in result.extra_tables[0].rows {
+        append(weights, [w[0], w[1], shown_percent(w[2])])
+    }
+    return {total_cost: result.total_cost, total_value: result.total_value, total_gain: result.total_gain, total_gain_pct: shown_percent(result.total_gain_pct), rows: rows, weights: weights, returns: returns, portfolio: shown_percent(result.portfolio_return)}
+}
+
+def answer_of(table) {
+    return {total_cost: table.cost, total_value: table.value, total_gain: table.gain, total_gain_pct: table.gain_pct, rows: table.rows, weights: table.weights, returns: [], portfolio: "-"}
+}
+
+export def methods(typed, result) {
+    let first = {}
+    try {
+        first = shown(result)
+    } catch problem {
+        first = {error: "display: " + str(problem)}
+    }
+    let hints = {returns: [], portfolio: "-"}
+    if not ("error" in first) {
+        hints = first
+    }
+    let out = [first]
     let asks = {}
     try {
         asks = questions(typed)
     } catch problem {
-        return [shown, {error: "inputs: " + str(problem)}, {error: "inputs: " + str(problem)}]
+        return [first, {error: "inputs: " + str(problem)}, {error: "inputs: " + str(problem)}]
     }
-    let second = {total_cost: asks.cost, total_value: asks.value, returns: [], portfolio: "-"}
     try {
+        let second = answer_of(table_2(asks.book))
         for i = 0 to len(asks.asks) - 1 {
             let hint = "-"
-            if i < len(shown.returns) {
-                hint = shown.returns[i]
+            if i < len(hints.returns) {
+                hint = hints.returns[i]
             }
             append(second.returns, method_2_percent(asks.asks[i], hint))
         }
-        second["portfolio"] = method_2_percent(asks.whole, shown.portfolio)
+        second["portfolio"] = method_2_percent(asks.whole, hints.portfolio)
         append(out, second)
     } catch problem {
         append(out, {error: "powers: " + str(problem)})
     }
-    let third = {total_cost: asks.cost, total_value: asks.value, returns: [], portfolio: "-"}
     try {
+        let third = answer_of(table_3(asks.book))
         for ask in asks.asks {
             append(third.returns, method_3_percent(ask))
         }

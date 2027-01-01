@@ -306,6 +306,7 @@ SELF_CHECK_FIELDS = {
     "sales_tax": [("tax", "Sales tax", "money"), ("total", "Total", "money")],
     "percentage": [("value", "Result", "scaled"), ("exact", "Exact", "text"), ("direction", "Direction", "text")],
     "investments": [("total_cost", "Cost basis", "money"), ("total_value", "Value", "money"),
+                    ("total_gain", "Gain", "money"), ("total_gain_pct", "Gain %", "percent"),
                     ("returns", "Annualized returns", "percent_list"), ("portfolio", "Portfolio return", "percent")],
 }
 METHOD_DESCRIPTIONS = {1: "the calculator's formula", 2: "a step-by-step replay", 3: "a backward check"}
