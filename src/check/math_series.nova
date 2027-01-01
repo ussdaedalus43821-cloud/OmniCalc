@@ -20,6 +20,9 @@ import "./math_format.nova" as fmt
 
 let LEVELS = [40, 80, 160, 320, 640]
 let MAX_EXP = 5000
+# above 10^1000 (e^2303): refused, as the calculator refuses it
+let BIG_EXP = 2303
+let BEYOND = "this answer or a step is more than 10^1000, too large for OmniCalc to prove"
 let S = {places: 40, final: false, memo: {}, notes: [], steps: []}
 
 def fail(message) {
@@ -76,7 +79,7 @@ def fix(lo, hi, s) {
     return {kind: "fix", lo: lo, hi: hi, s: s}
 }
 def work() {
-    return S.places + 12
+    return S.places + 24
 }
 def as_fix(v) {
     if is_rat(v) {
@@ -235,6 +238,25 @@ def pi_fix() {
 
 # ================================================================ ln, exp (series.nova)
 def ln_rational(a, b) {
+    # take out powers of 10 first: ln(a / b) = ln(a / (b 10^k)) + k ln 10
+    let k = digits_of(a) - digits_of(b)
+    if k >= 2 or k <= -2 {
+        let inner = {}
+        if k > 0 {
+            inner = ln_near(a, b * p10(k))
+        } else {
+            inner = ln_near(a * p10(0 - k), b)
+        }
+        let ten_ln = ln_near(10, 1)
+        return plus(inner, fix(ten_ln.lo * k, ten_ln.hi * k, ten_ln.s))
+    }
+    return ln_near(a, b)
+}
+
+def ln_near(a, b) {
+    if a == b {
+        return fix(0, 0, work())
+    }
     # places for the result: more when a / b is near 1 (a small answer)
     let s = work()
     let gap = abs(a - b)
@@ -266,8 +288,12 @@ def ln_fix(v) {
 # exp of an exact y / 10^s, with relative precision: a negative exponent is
 # 1 / exp(-y), at enough places for the small answer.
 def exp_at(y, s) {
-    if abs(y) > MAX_EXP * p10(s) {
-        fail("exp out of range")
+    if y < 0 - MAX_EXP * p10(s) {
+        # below e^-5000: between 0 and a unit of the last place
+        return fix(0, 1, work())
+    }
+    if y >= BIG_EXP * p10(s) {
+        fail(BEYOND)
     }
     let negative = y < 0
     let m = abs(y)
@@ -281,9 +307,10 @@ def exp_at(y, s) {
     if not negative {
         return grown
     }
+    # 1 / e^m at t places: 10^(t + places) / grown, rounded outward
     let t = places + big + 2
-    let one = fix(p10(t), p10(t), t)
-    return at_scale(over(one, grown), t)
+    let top = p10(t + places)
+    return fix(top // r[1], up_div(top, r[0]), t)
 }
 
 def exp_fix(v) {
@@ -342,12 +369,17 @@ def sin_cos_fix(v) {
     let tp = (two_pi.lo + two_pi.hi) // 2
     # k = round(m / 2 pi)
     let k = (2 * m.a * p10(two_pi.s) + m.b * tp) // (2 * m.b * tp)
-    let t = less(at_scale(as_fix(m), two_pi.s), fix(two_pi.lo * k, two_pi.hi * k, two_pi.s))
+    # (the input keeps its own places: a tiny input must not round to 0)
+    let t = less(as_fix(m), fix(two_pi.lo * k, two_pi.hi * k, two_pi.s))
     if k < 0 {
-        t = less(at_scale(as_fix(m), two_pi.s), fix(two_pi.hi * k, two_pi.lo * k, two_pi.s))
+        t = less(as_fix(m), fix(two_pi.hi * k, two_pi.lo * k, two_pi.s))
     }
     let tw = mid_width(t)
     let s = work() + 8
+    # a small input keeps its significant digits
+    if tw[0].a != 0 and digits_of(tw[0].b) > digits_of(tw[0].a) {
+        s = s + digits_of(tw[0].b) - digits_of(tw[0].a)
+    }
     let pair = sin_cos_tiny(tw[0].a, tw[0].b * 1024, s)
     let sv = spread(pair[0], rat(tw[1].a, tw[1].b * 1024))
     let cv = spread(pair[1], rat(tw[1].a, tw[1].b * 1024))
@@ -398,6 +430,9 @@ def atan_rational(a, b) {
         return fix(0, 0, work())
     }
     let s = work() + 6
+    if digits_of(b) > digits_of(a) {
+        s = s + digits_of(b) - digits_of(a)
+    }
     if a > b {
         let half = over(pi_fix(), whole(2))
         return less(at_scale(half, s), atan_rational(b, a))
@@ -548,6 +583,37 @@ def exact_special(name, v) {
     return {}
 }
 
+# sinh(a / b) for |a / b| <= 1/2: x + x^3/3! + ..., positive terms.
+def sinh_near(a, b) {
+    if a == 0 {
+        return fix(0, 0, work())
+    }
+    let s = work() + 6
+    if digits_of(b) > digits_of(a) {
+        s = s + digits_of(b) - digits_of(a)
+    }
+    let scale = p10(s)
+    let x = abs(a)
+    let t_lo = scale * x // b
+    let t_hi = up_div(scale * x, b)
+    let lo = t_lo
+    let hi = t_hi
+    let k = 0
+    while t_hi > 1 {
+        k = k + 1
+        let div = b * b * (2 * k) * (2 * k + 1)
+        t_lo = t_lo * x * x // div
+        t_hi = up_div(t_hi * x * x, div)
+        lo = lo + t_lo
+        hi = hi + t_hi
+    }
+    let out = fix(lo, hi + 2, s)
+    if a < 0 {
+        return minus_of(out)
+    }
+    return out
+}
+
 def trans(name, vals, angle) {
     let a = vals[0]
     if len(vals) == 1 and is_rat(a) {
@@ -622,6 +688,21 @@ def trans(name, vals, angle) {
     if name == "exp" {
         return exp_of(a)
     }
+    if (name == "sinh" or name == "tanh") and 2 * abs(x.lo) <= p10(x.s) and 2 * abs(x.hi) <= p10(x.s) {
+        let sh = joined(sinh_near(x.lo, p10(x.s)), sinh_near(x.hi, p10(x.s)))
+        if name == "sinh" {
+            return sh
+        }
+        return over(sh, over(plus(exp_fix(x), exp_fix(minus_of(x))), whole(2)))
+    }
+    if name == "tanh" and (x.lo >= BIG_EXP * p10(x.s) or x.hi <= 0 - BIG_EXP * p10(x.s)) {
+        # 1 - |tanh x| < 10^-2000: within a unit of 1 at work() places
+        let t = work()
+        if x.lo > 0 {
+            return fix(p10(t) - 1, p10(t), t)
+        }
+        return fix(0 - p10(t), 1 - p10(t), t)
+    }
     if name == "sinh" or name == "cosh" or name == "tanh" {
         let up = exp_of(a)
         let down = exp_fix(minus_of(x))
@@ -673,7 +754,16 @@ def sci_call(name, vals) {
     for v in vals {
         append(svals, sci.exact(v.a, v.b))
     }
-    let out = sci.call_function(name, svals, {angle: "rad"}, 0)
+    let out = {kind: "float"}
+    try {
+        out = sci.call_function(name, svals, {angle: "rad"}, 0)
+    } catch problem {
+        # a root whose float doesn't fit (of 10^-700): not exact, so worked
+        # as a range by the caller
+        if not ((name == "sqrt" or name == "root") and ("float" in str(problem) or "finite" in str(problem))) {
+            throw(str(problem))
+        }
+    }
     if out.kind == "float" {
         return {}
     }
@@ -766,7 +856,10 @@ def other(name, vals) {
 }
 
 def fits_power(base, ex) {
-    return (digits_of(base.a) + digits_of(base.b)) * abs(ex.a) <= 3000 * ex.b
+    if abs(ex.a) > 4096 * ex.b {
+        return false
+    }
+    return (digits_of(base.a) + digits_of(base.b) - 2) * abs(ex.a) <= 3800 * ex.b
 }
 
 # The calculator's power rules, its own way: whole exponents up to 64 by
@@ -774,7 +867,15 @@ def fits_power(base, ex) {
 # every digit, to a positive power, is bounded by top^y around 0.
 def raise(base, ex) {
     if is_rat(base) and is_rat(ex) and fits_power(base, ex) {
-        let s = sci.power(sci.exact(base.a, base.b), sci.exact(ex.a, ex.b))
+        let s = {kind: "float"}
+        try {
+            s = sci.power(sci.exact(base.a, base.b), sci.exact(ex.a, ex.b))
+        } catch problem {
+            # a root with no exact form whose float doesn't fit: worked below
+            if not ("float" in str(problem) or "finite" in str(problem)) {
+                throw(str(problem))
+            }
+        }
         if s.kind == "exact" {
             return rat(s.num, s.den)
         }
@@ -850,7 +951,26 @@ let SYMBOLS = {"+": "+", "-": "−", "*": "×", "/": "÷", "^": "^"}
 def leaf(v) {
     return {v: v, ref: fmt.exact_text(v.a, v.b), stepped: false}
 }
+def exact_leaf(v, tree) {
+    return {v: v, ref: fmt.operand_text(tree, v.a, v.b), stepped: false}
+}
+def result_of(tree, v, label, children_stepped) {
+    let out = result_node(v, label, children_stepped)
+    if not out.stepped {
+        return exact_leaf(v, tree)
+    }
+    return out
+}
 def result_node(v, label, children_stepped) {
+    if not is_rat(v) {
+        let top = abs(v.lo)
+        if abs(v.hi) > top {
+            top = abs(v.hi)
+        }
+        if digits_of(top) - v.s > 1000 {
+            fail(BEYOND)
+        }
+    }
     if not is_rat(v) or children_stepped {
         append(S.steps, [label, v])
         return {v: v, ref: "step " + str(len(S.steps)), stepped: true}
@@ -861,14 +981,14 @@ def result_node(v, label, children_stepped) {
 def node_value(tree, angle) {
     let kind = tree.node
     if kind == "num" {
-        return leaf(rat(tree.value.num, tree.value.den))
+        return exact_leaf(rat(tree.value.num, tree.value.den), tree)
     }
     if kind == "name" {
         if tree.name == "pi" {
-            return result_node(pi_fix(), "π", false)
+            return result_of(tree, pi_fix(), "π", false)
         }
         if tree.name == "e" {
-            return result_node(exp_at(1, 0), "e", false)
+            return result_of(tree, exp_at(1, 0), "e", false)
         }
         fail("unknown name")
     }
@@ -880,7 +1000,7 @@ def node_value(tree, angle) {
         } else {
             v = minus_of(a.v)
         }
-        return result_node(v, "−" + a.ref, a.stepped)
+        return result_of(tree, v, "−" + a.ref, a.stepped)
     }
     if kind == "fact" {
         let a = node_value(tree.arg, angle)
@@ -889,7 +1009,7 @@ def node_value(tree, angle) {
             edge_note("!")
         }
         let out = sci.eval_ast({node: "fact", arg: {node: "num", value: sci.exact(w.a, w.b)}}, {angle: "rad"})
-        return result_node(rat(out.num, out.den), a.ref + "!", a.stepped)
+        return result_of(tree, rat(out.num, out.den), a.ref + "!", a.stepped)
     }
     if kind == "call" {
         let vals = []
@@ -898,7 +1018,7 @@ def node_value(tree, angle) {
         for argument in tree.args {
             let a = node_value(argument, angle)
             append(vals, a.v)
-            append(refs, a.ref)
+            append(refs, fmt.bare(a.ref))
             if a.stepped {
                 any_step = true
             }
@@ -917,7 +1037,7 @@ def node_value(tree, angle) {
         } else {
             v = other(tree.name, vals)
         }
-        return result_node(v, label, any_step)
+        return result_of(tree, v, label, any_step)
     }
     let left = node_value(tree.left, angle)
     let right = node_value(tree.right, angle)
@@ -926,7 +1046,7 @@ def node_value(tree, angle) {
     let a = left.v
     let b = right.v
     if tree.op == "^" {
-        return result_node(raise(a, b), label, stepped)
+        return result_of(tree, raise(a, b), label, stepped)
     }
     let v = {}
     if is_rat(a) and is_rat(b) {
@@ -942,7 +1062,7 @@ def node_value(tree, angle) {
             }
             v = rat(a.a * b.b, a.b * b.a)
         }
-        return result_node(v, label, stepped)
+        return result_of(tree, v, label, stepped)
     }
     if tree.op == "+" {
         v = plus(as_fix(a), as_fix(b))
@@ -956,7 +1076,7 @@ def node_value(tree, angle) {
         }
         v = over(as_fix(a), as_fix(b))
     }
-    return result_node(v, label, stepped)
+    return result_of(tree, v, label, stepped)
 }
 
 def reported(v) {

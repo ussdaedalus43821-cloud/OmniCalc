@@ -581,13 +581,22 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     the answer and every step show the same 12 significant digits at both ends. What 640 places
     can't decide (Sean, 2027-01-01): a value that is zero to every place shows as 0 with the
     note "zero to at least 640 decimal places" (sin(pi)); a whole-number edge under floor,
-    round, mod, ! or gcd is taken as exact, with a note; anything else (a tiny value next to a
-    zero-to-640-places one) is an error, never unproved digits (Genesis, PR 24).
-  - **The work**: every operation on a non-exact value is a step, its operands named by step
-    number so each line reads exactly as worked: "1. ln(2) ≈ 0.69314718056", "2. step 1 × 3 ≈
-    2.07944154168", "3. sin(step 2) ≈ 0.873405081775". Exact steps use "=". The last is the
-    answer. The Proof line and every step are covered by the self-check (methods 2 and 3 write
-    the same lines on their own; `math_format.nova` is their copy of the notation).
+    round, mod, ! or gcd is taken as exact, with a note; anything else is an error, never
+    unproved digits (Genesis, PR 24). Tiny values keep their digits: an exact argument goes
+    straight into its series (sin, tan, atan, asin, sinh, tanh and ln near 1 of 10^-700 show
+    1e-700); only a value below 10^-640 that comes out of cancelling (sin(pi - 10^-700),
+    exp(10^-700) - 1) shows as 0 with the note. Exact powers stay exact while they fit the
+    4,000-digit integers (10^±3000, 100^1500); a bigger one is worked as a range. A range above
+    10^1000 (exp(2303) and up, 10^3000 × pi) is refused the same way by all three methods, as its
+    digits would run past the integers at 640 places; tanh beyond ±2303 is within a unit of ±1.
+  - **The work**: every operation on a non-exact value is a step. Operands that are steps are
+    named by number; an exact operand by its value when that shows exactly, else by what was
+    typed ("ln(1 + 1 ÷ 10 ^ 640)", not "ln(1)"). Each step's digits are that value's own proved
+    digits, not arithmetic on the rounded digits of the steps before (those can differ in the
+    last place): "1. ln(2) ≈ 0.69314718056", "2. step 1 × 3 ≈ 2.07944154168", "3. sin(step 2) ≈
+    0.873405081775". Exact steps use "=". The last is the answer. The Proof line, every step and
+    the work table's title are covered by the self-check (methods 2 and 3 write the same lines
+    on their own; `math_format.nova` is their copy of the notation).
   - Its self-check (`src/check/math_check.nova`): method 1 is what the screen shows (answer,
     exact fraction, converted value, every conversion row); method 2 (`math_powers.nova`) works
     the expression again with decimal intervals, BBP pi, exp by powers of two, ln by certified

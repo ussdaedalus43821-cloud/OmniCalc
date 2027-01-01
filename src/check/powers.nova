@@ -69,9 +69,34 @@ def aligned(a, b) {
 }
 
 # A term far below the other's last digit only widens it by one unit.
-def negligible(small, big) {
+# The exponent of one unit of the last digit that widen_unit keeps for v:
+# v written out to `digits` significant digits, or v's own last digit if it
+# already has more.
+def unit_exponent(v, digits) {
+    let big = abs(v.lo)
+    if abs(v.hi) > big {
+        big = abs(v.hi)
+    }
+    let more = digits - digit_count(big)
+    if more > 0 {
+        return v.e - more
+    }
+    return v.e
+}
+
+# True when |small| is below one unit of that last digit of big, so big
+# widened by that unit holds big + small.
+def negligible(small, big, digits) {
     let top = digit_count(abs(small.lo) + abs(small.hi)) + small.e
-    return top + 2 < big.e
+    return top <= unit_exponent(big, digits)
+}
+
+# v widened by one unit of that last digit (1 + 10^-700 at 64 digits is
+# [1 - 10^-63, 1 + 10^-63], not [0, 2]).
+def widen_unit(v, digits) {
+    let u = unit_exponent(v, digits)
+    let w = {lo: v.lo * pow(10, v.e - u), hi: v.hi * pow(10, v.e - u), e: u}
+    return norm({lo: w.lo - 1, hi: w.hi + 1, e: w.e}, digits)
 }
 
 export def add(a, b, digits) {
@@ -82,11 +107,11 @@ export def add(a, b, digits) {
     if b.lo == 0 and b.hi == 0 {
         return norm(a, digits)
     }
-    if negligible(a, b) {
-        return norm({lo: b.lo - 1, hi: b.hi + 1, e: b.e}, digits)
+    if negligible(a, b, digits) {
+        return widen_unit(b, digits)
     }
-    if negligible(b, a) {
-        return norm({lo: a.lo - 1, hi: a.hi + 1, e: a.e}, digits)
+    if negligible(b, a, digits) {
+        return widen_unit(a, digits)
     }
     let pair = aligned(a, b)
     return norm({lo: pair[0].lo + pair[1].lo, hi: pair[0].hi + pair[1].hi, e: pair[0].e}, digits)
@@ -167,12 +192,27 @@ export def root(p, q, n, digits) {
     if n == 1 {
         return x
     }
-    let guess = pow(p / q, 1 / n)
+    # a float guess at p / q moved near 10^20 by a power 10^shift whose
+    # n-th root is whole (10^-700 has no float, and its root's leading
+    # digits would be lost below 10^-17)
+    let shift = 0
+    let gap = digit_count(p) - digit_count(q)
+    if gap < -12 or gap > 12 {
+        shift = ((20 - gap) // n + 1) * n
+    }
+    let m_num = p
+    let m_den = q
+    if shift > 0 {
+        m_num = p * pow(10, shift)
+    } else if shift < 0 {
+        m_den = q * pow(10, 0 - shift)
+    }
+    let guess = pow(m_num / m_den, 1 / n)
     let scale = 17
     # the guess's 17 digits, written out to all the digits wanted, so each
     # Newton step can refine the digits beyond the float's
     let start = floor(guess * pow(10, scale)) * pow(10, digits + 8)
-    let t = norm({lo: start, hi: start, e: 0 - scale - digits - 8}, digits + 8)
+    let t = norm({lo: start, hi: start, e: 0 - scale - digits - 8 - shift // n}, digits + 8)
     let good = 15
     # one more step than the count says, for the digits each step loses
     while good < 2 * (digits + 12) {

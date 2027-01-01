@@ -207,6 +207,9 @@ def screen_text(text) {
 export def methods(typed, result) {
     # method 1: everything the screen shows, the work and the proof line too
     let shown_work = []
+    if result.extra_tables[0].title != "The work, step by step" {
+        shown_work = ["(the work table isn't the screen's)"]
+    }
     for row in result.extra_tables[0].rows {
         append(shown_work, row[0])
     }

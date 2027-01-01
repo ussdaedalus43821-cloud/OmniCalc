@@ -1,5 +1,5 @@
 # module: math_check
-# expect: 13
+# expect: 16
 #
 # The Math screen's self-check: the calculator's proved answer against two
 # more proofs with none of its code, each method broken in turn, a shown
@@ -54,5 +54,19 @@ for e in ["1e-639 - sin(pi)", "ln(1/10^1000)", "root(log2(log(10, 10)), 3)", "ro
     append(small, run(typed(e, "rad", "", "m", "ft"), []).status)
 }
 t.check("Genesis's cases: all verified (an error where no digits can be proved)", small, ["verified", "verified", "verified", "verified", "verified"])
+
+# ---- Genesis, PR 24 recheck: tiny answers, exact powers, the work's title
+let recheck = []
+for e in ["sin(1/10^700)", "tan(1/10^650)", "asin(1/10^700)", "sinh(1/10^700)", "cos(pi/2 - 1/10^700)", "sin(pi) + 1/10^637", "10^-3000 * 10^3000", "ln(10^-3000)", "acos(tan((-6.05/10^9)^(129*10^17))) + 14", "ln(1 + 1/10^640) - 1/10^640 + 1/10^640"] {
+    append(recheck, run(typed(e, "rad", "", "m", "ft"), []).status)
+}
+t.check("Genesis's recheck cases: all verified", recheck, ["verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified", "verified"])
+let retitled = screen.calculate(example[0], example[1], example[2], example[3], example[4], example[5])
+retitled.extra_tables[0].title = "Steps"
+t.check("the work's title changed: outvoted", sc.verify("math", example, retitled, []).outvoted, 1)
+
+# random expressions: asin of a small number (1 - x^2 once lost its x^2)
+let small_asin = run(typed("asin(exp((28/8 - 14.580)))", "rad", "", "m", "ft"), [])
+t.check("asin of a small value: verified, 0.0000154176130125", [small_asin.status, small_asin.answer.result], ["verified", "0.0000154176130125"])
 
 t.finish()
