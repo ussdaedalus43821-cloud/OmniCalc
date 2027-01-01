@@ -42,7 +42,11 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   - Integers have at most **4,000 digits** (since 2.2.0). `pow()` of a 360-period compounding
     factor at a fine bisection denominator exceeds that. `src/finance/tvm.nova` and
     `src/finance/cashflow.nova` stay on the exact integer path when `numbers.pow_fits` says the
-    powers fit, and fall back to floats when they do not.
+    powers fit. Past the cap they use **certified bounds** (`src/core/bounds.nova`, 2027-01-01):
+    integer lower and upper bounds on the power, at growing precision, until both ends round to
+    the same minor unit. That is the exact rounded answer, not an approximation; if no precision
+    up to 4,096 bits separates them it throws, never guesses. There is no float fallback (it
+    showed year 81 of a 100-year savings plan one cent low).
   - `type()` reports `"number"` for both ints and floats. Floats can be NaN or inf (`num()` of a
     long decimal string returns `inf`; `inf - inf` is `nan`). `json.loads("NaN")` is a
     `TypeError` since 2.2.0. `floor()` of NaN or inf is a catchable `TypeError` since 2.1.0.
@@ -260,8 +264,9 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   12)`). `n` is a whole number of periods.
 - **Residuals are never evaluated in rounded minor units.** Rounding would make them
   step functions of the rate. Solvers use exact rational arithmetic instead:
-  When those integers would exceed NovaLang's 4,000-digit cap, the same residual
-  is evaluated in floats for the sign (and for the one-minor-unit verification).
+  When those integers would exceed NovaLang's 4,000-digit cap, the sign comes from certified
+  bounds (`src/core/bounds.nova`); a residual too close to zero for 4,096 bits to separate counts
+  as zero, i.e. that rate is the root.
   - `multiply_rate_exact` for single-period products;
   - integer compounding factors `A = (D + num)^n`, `B = D^n`, where `pow()` on ints is exact;
   - floats only where exact rationals are impractical, i.e. the logarithms in `n`.
@@ -463,6 +468,9 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     because a position bought on several dates has no single CAGR; for one lot the two are
     identical under actual/365.
   - The **portfolio** figure is XIRR over every lot, shown only when every lot has a date.
+  - A position or portfolio **worth $0** is a total loss: its annualized return is exactly
+    **-100%**, stated without XIRR (whose flows are then all outlays and have no root), and the
+    allocation weights show as "-" when the whole portfolio is worth $0. (Genesis, 2027-01-01.)
 - **No persistence**, no history, no live prices in M7. Those are M8+ decisions.
 - **Speed:** a 24-lot, 20-position portfolio took 136 ms; after the unchecked cores, Illinois
   XIRR and a **guessed-start XIRR** it's **about 72–85 ms median** in this container. That meets

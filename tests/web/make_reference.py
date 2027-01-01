@@ -57,6 +57,18 @@ PAGE_CASES = [
 ]
 
 
+# Long runs past NovaLang's 4,000-digit cap (certified bounds, src/core/bounds.nova).
+LONG_CASES = [
+    ("savings", ["fv", "1,000,000", "12,345.67", "3.3333", "100", ""]),
+    ("savings", ["pmt", "1,000", "", "3.3333", "100", "50,000,000"]),
+]
+
+# A dated investment worth $0: a $100 loss at -100% (Genesis, 2027-01-01).
+ZERO_VALUE_CASES = [
+    ("investments", [[["VTI", "1", "100", "0", "2025-01-02"]], "2025-10-31"]),
+]
+
+
 def canonical(raw):
     """A calculate_json answer without its timing, as sorted-key JSON."""
     answer = json.loads(raw)
@@ -70,6 +82,8 @@ def cases():
         found.extend((key, list(inputs), "bridge_test") for inputs in input_sets)
     found.extend((key, inputs, "invalid") for key, inputs in INVALID_CASES)
     found.extend((key, inputs, "edge") for key, inputs in EDGE_CASES)
+    found.extend((key, inputs, "long") for key, inputs in LONG_CASES)
+    found.extend((key, inputs, "zero value") for key, inputs in ZERO_VALUE_CASES)
     return found
 
 

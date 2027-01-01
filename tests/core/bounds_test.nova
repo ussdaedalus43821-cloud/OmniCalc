@@ -1,0 +1,54 @@
+# module: bounds
+# expect: 9
+#
+# src/core/bounds.nova: certified bounds on (p/q)^n and exact rounding from
+# them. Small cases are checked against exact integer powers; the long-run
+# cases against Python's fractions are in tests/host/long_runs_test.py.
+
+import "../../tools/check.nova" as t
+import "../../src/core/bounds.nova" as bounds
+import "../../src/core/money.nova" as money
+
+# lo <= (p/q)^n * 2^bits <= hi, checked exactly: lo * q^n <= p^n * 2^bits <= hi * q^n.
+def brackets(p, q, n, bits) {
+    let b = bounds.power_bounds(p, q, n, bits)
+    let target = pow(p, n) * pow(2, bits)
+    return b[0] * pow(q, n) <= target and target <= b[1] * pow(q, n) and b[0] <= b[1]
+}
+t.check("bounds bracket (d/(d+k))^n for a monthly 6.5%", brackets(12000000, 12065000, 360, 128), true)
+t.check("bounds bracket a negative-rate power", brackets(11960000, 12000000, 240, 64), true)
+t.check("(p/q)^0 is exactly 1", bounds.power_bounds(3, 7, 0, 64), [pow(2, 64), pow(2, 64)])
+t.check("an exact power has no width: (1/2)^10 at 64 bits", bounds.power_bounds(1, 2, 10, 64), [pow(2, 54), pow(2, 54)])
+
+# f(x) = 1,000,000 * x minor units at x = (12,000,000 / 12,065,000)^360: the
+# rounded value from bounds equals the exact rounding.
+def scaled(inputs, x, one) {
+    return [inputs.c * x, one]
+}
+let exact = money.round_half_up_whole(1000000 * pow(12000000, 360), pow(12065000, 360))
+t.check("rounded_at_power equals the exact rounding", bounds.rounded_at_power(12000000, 12065000, 360, scaled, {c: 1000000}, money.round_half_up_whole, "test"), exact)
+
+# (1/3)^5000 is below 2^-4096, so even the finest precision bounds it below
+# by 0, outside f's domain: it throws instead of guessing.
+def outside(inputs, x, one) {
+    if x <= 0 {
+        return []
+    }
+    return [one, x]
+}
+def unpinnable() {
+    bounds.rounded_at_power(1, 3, 5000, outside, {}, money.round_half_up_whole, "test")
+}
+t.check_throws("a value no precision can pin down throws instead of guessing", unpinnable, "can't be pinned down to the last minor unit")
+
+def residual(inputs, x, one) {
+    return inputs.a * one - inputs.b * x
+}
+t.check("sign_at_power finds a clear sign", bounds.sign_at_power(12000000, 12065000, 360, residual, {a: 1, b: 10}), -1)
+def zero(inputs, x, one) {
+    return 0
+}
+t.check("sign_at_power reports an exact zero", bounds.sign_at_power(1, 3, 50, zero, {}), 0)
+t.check("agreed_rounding refuses candidates that round apart", [bounds.agreed_rounding([[5, 2], [7, 2]], money.round_half_up_whole), bounds.agreed_rounding([[5, 2], [11, 4]], money.round_half_up_whole)], [[], [3]])
+
+t.finish()

@@ -73,6 +73,11 @@ def yearly_rows(initial, contribution, monthly, months) {
     return rows
 }
 
+# The contribution is -pmt, rounded UP so the goal is reached.
+def ceiling_of_negated(numerator, denominator) {
+    return money.round_ceiling(0 - numerator, denominator)
+}
+
 export def calculate(mode, initial_text, contribution_text, rate_text, years_text, target_text) {
     let initial = inputs.amount(initial_text, "initial deposit")
     let monthly = inputs.monthly_rate(rate_text, "annual rate", true)
@@ -84,8 +89,7 @@ export def calculate(mode, initial_text, contribution_text, rate_text, years_tex
     } else if mode == "pmt" {
         let target = inputs.amount(target_text, "target amount")
         let months = inputs.count(years_text, "years", 1, MAX_YEARS) * MONTHS_PER_YEAR
-        let exact = tvm.pmt_exact(money.negate(initial), target, months, monthly)
-        let needed = money.round_ceiling(0 - exact.num, exact.den)
+        let needed = tvm.pmt_rounded(money.negate(initial), target, months, monthly, ceiling_of_negated).minor
         if needed <= 0 {
             throw("savings: the initial deposit alone reaches the target in that time, so no monthly contribution is needed")
         }
@@ -102,11 +106,16 @@ export def calculate(mode, initial_text, contribution_text, rate_text, years_tex
         if answer.periods > MAX_YEARS * MONTHS_PER_YEAR {
             throw("savings: reaching the target takes more than " + str(MAX_YEARS) + " years")
         }
-        # tvm.n's periods ignores an overshoot under 1e-4 of a period (a display
-        # convenience); here the goal must actually be reached, so check it.
+        # tvm.n's periods comes from floating-point logarithms and ignores an
+        # overshoot under 1e-4 of a period (a display convenience). The answer
+        # must be the FIRST month whose exact balance reaches the target, so
+        # check it both ways with exact balances.
         let months = answer.periods
         while tvm.fv(money.negate(initial), money.negate(contribution), months, monthly).minor < target.minor {
             months = months + 1
+        }
+        while months > 1 and tvm.fv(money.negate(initial), money.negate(contribution), months - 1, monthly).minor >= target.minor {
+            months = months - 1
         }
         solved["contribution"] = contribution
         solved["months"] = months
