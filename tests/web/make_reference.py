@@ -63,6 +63,11 @@ LONG_CASES = [
     ("savings", ["pmt", "1,000", "", "3.3333", "100", "50,000,000"]),
 ]
 
+# A dated investment worth $0: a $100 loss at -100% (Genesis, 2027-01-01).
+ZERO_VALUE_CASES = [
+    ("investments", [[["VTI", "1", "100", "0", "2025-01-02"]], "2025-10-31"]),
+]
+
 
 def canonical(raw):
     """A calculate_json answer without its timing, as sorted-key JSON."""
@@ -78,6 +83,7 @@ def cases():
     found.extend((key, inputs, "invalid") for key, inputs in INVALID_CASES)
     found.extend((key, inputs, "edge") for key, inputs in EDGE_CASES)
     found.extend((key, inputs, "long") for key, inputs in LONG_CASES)
+    found.extend((key, inputs, "zero value") for key, inputs in ZERO_VALUE_CASES)
     return found
 
 
