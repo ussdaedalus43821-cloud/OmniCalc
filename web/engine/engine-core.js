@@ -136,6 +136,11 @@
         const raw = bridge.calculate_json(screenKey, JSON.stringify(inputs));
         return Object.assign(parseExact(raw), { raw });
       },
+      // For a page: {ok: true, html, ms} or {ok: false, error, ms}, with no
+      // numbers, so an answer with a number past 2^53 still shows (web_bridge).
+      calculatePage(screenKey, inputs) {
+        return parseExact(bridge.calculate_page_json(screenKey, JSON.stringify(inputs)));
+      },
     };
   }
 

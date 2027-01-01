@@ -11,6 +11,13 @@ JavaScript calls (web/engine/engine-core.js):
     boot()                          -> JSON: {novalang, screens}
     calculate_json(key, inputs)     -> JSON: {ok: true, result, html: {answer, details}, ms}
                                        or {ok: false, error, ms}
+    calculate_page_json(key, inputs) -> JSON: {ok: true, html: {answer, details}, ms}
+                                       or {ok: false, error, ms}
+A page only shows the HTML, so calculate_page_json leaves the numbers out:
+JavaScript can't hold an integer past 2^53 exactly, and engine-core refuses
+one rather than round it, so a page answer with a big number (a 17-digit
+amount, a large percentage) would otherwise fail. The HTML is formatted by
+Python from the exact integers.
 
 Results are exactly what app.calculate returns (ints, scales, strings). For a
 screen that has a web page (web_render.PAGES) the answer also carries the
@@ -76,4 +83,12 @@ def calculate_json(screen_key, inputs_json):
     answer = {"ok": True, "result": result, "ms": ms}
     if screen_key in web_render.PAGES:
         answer["html"] = web_render.render_result(screen_key, result)
+    return json.dumps(answer)
+
+
+def calculate_page_json(screen_key, inputs_json):
+    """calculate_json for a calculator page: the same answer without the
+    numbers, only its HTML (and an error or the time)."""
+    answer = json.loads(calculate_json(screen_key, inputs_json))
+    answer.pop("result", None)
     return json.dumps(answer)
