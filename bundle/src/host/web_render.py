@@ -31,7 +31,13 @@ CURRENCY_SYMBOLS = {"USD": "$"}
 
 # The screens that have a page on the website: screen key -> page template
 # in web/pages/ (tools/build_web.py fills it in).
-PAGES = {"mortgage": "mortgage.html"}
+PAGES = {
+    "mortgage": "mortgage.html",
+    "auto_loan": "auto-loan.html",
+    "tip": "tip.html",
+    "percentage": "percentage.html",
+    "sales_tax": "sales-tax.html",
+}
 
 
 def esc(text):
@@ -50,6 +56,8 @@ def value_text(value, kind, result):
     if kind == "money":
         return money_text(value, result)
     if kind == "phrase":
+        if "number" in value:
+            return app.format_value(value, kind, result["scale"])
         if "amount" not in value:
             return "".join([value["before"], value["after"]])
         return "".join([value["before"], money_text(value["amount"], result), value["after"]])
@@ -57,7 +65,10 @@ def value_text(value, kind, result):
 
 
 def phrase_html(value, result):
-    """A phrase as HTML, with its amount in bold."""
+    """A phrase as HTML, with its amount (or number) in bold."""
+    if "number" in value:
+        number = app.format_minor(value["number"]["value"], value["number"]["scale"])
+        return "".join([esc(value["before"]), "<strong>", esc(number), "</strong>", esc(value["after"])])
     if "amount" not in value:
         return esc("".join([value["before"], value["after"]]))
     return "".join([esc(value["before"]), "<strong>", esc(money_text(value["amount"], result)), "</strong>", esc(value["after"])])
@@ -107,7 +118,7 @@ def render_answer(screen_key, result):
     for key, label, kind in app.SCREENS_BY_KEY[screen_key]["summary"]:
         value = result[key]
         if kind == "phrase" and key.startswith("answer_"):
-            if "amount" in value or value["before"] or value["after"]:
+            if "amount" in value or "number" in value or value["before"] or value["after"]:
                 lines.append("<p>{}</p>".format(phrase_html(value, result)))
     return "".join(lines)
 
@@ -125,7 +136,8 @@ def render_details(screen_key, result):
         parts.append(chart_html(result["chart"], result))
     if facts:
         parts.append("<dl class=\"facts\">{}</dl>".format("".join(facts)))
-    parts.append("<details><summary>Year-by-year table</summary>{}</details>".format(
+    parts.append("<details><summary>{}</summary>{}</details>".format(
+        esc(result.get("table_title", "Year-by-year table")),
         table_html(result["columns"], result["column_kinds"], result["rows"], result)))
     for extra in result.get("extra_tables", []):
         parts.append("<details><summary>{}</summary>{}</details>".format(
@@ -142,14 +154,25 @@ def render_result(screen_key, result):
 
 def render_form(screen_key):
     """The screen's input boxes, with the desktop's example values, in the
-    order its facade takes them. Rows and drop-down fields aren't on the
-    website yet."""
+    order its facade takes them: a text box per field, or a drop-down for a
+    field with choices. Rows fields aren't on the website yet."""
     fields = []
     for index, field in enumerate(app.SCREENS_BY_KEY[screen_key]["fields"]):
         options = app.field_options(field)
-        if options:
+        label = "<label for=\"f-{key}\">{label}</label>".format(key=esc(field[0]), label=esc(field[1]))
+        if "choices" in options:
+            choices = "".join("<option value=\"{}\"{}>{}</option>".format(
+                esc(value), " selected" if value == field[2] else "", esc(text)) for value, text in options["choices"])
+            fields.append("{}<select id=\"f-{}\" name=\"{}\" data-order=\"{}\">{}</select>".format(
+                label, esc(field[0]), esc(field[0]), index, choices))
+        elif options and set(options) != {"signed"}:
             raise ValueError("render_form: {} field {} needs a widget the website doesn't have yet".format(screen_key, field[0]))
-        fields.append("<label for=\"f-{key}\">{label}</label><input id=\"f-{key}\" name=\"{key}\" data-order=\"{index}\" "
-                      "inputmode=\"decimal\" autocomplete=\"off\" value=\"{value}\">".format(
-                          key=esc(field[0]), label=esc(field[1]), index=index, value=esc(field[2])))
+        else:
+            box = "<input id=\"f-{}\" name=\"{}\" data-order=\"{}\" inputmode=\"decimal\" autocomplete=\"off\" value=\"{}\">".format(
+                esc(field[0]), esc(field[0]), index, esc(field[2]))
+            if options.get("signed"):
+                # Some phone keypads for inputmode="decimal" have no minus key.
+                box = "<span class=\"signed\">{}<button type=\"button\" class=\"sign\" data-sign-for=\"f-{}\" aria-label=\"Make {} negative or positive\">&plusmn;</button></span>".format(
+                    box, esc(field[0]), esc(field[1]))
+            fields.append("".join([label, box]))
     return "".join(fields)

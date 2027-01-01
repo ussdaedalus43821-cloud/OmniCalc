@@ -28,16 +28,20 @@ h1 { font-size: 1.4rem; margin: 0 0 0.5rem; }
 .inputs { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; padding: 1rem; align-self: start; }
 .inputs label { display: block; font-weight: 600; margin: 0.75rem 0 0.25rem; }
 .inputs label:first-child { margin-top: 0; }
-.inputs input { width: 100%; font: inherit; font-size: 1.05rem; padding: 0.6rem 0.7rem; border: 1px solid #c4cad1; border-radius: 0.5rem; background: #fff; }
-.inputs input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.inputs input, .inputs select { width: 100%; font: inherit; font-size: 1.05rem; padding: 0.6rem 0.7rem; border: 1px solid #c4cad1; border-radius: 0.5rem; background: #fff; }
+.inputs input:focus, .inputs select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .inputs button { width: 100%; margin-top: 1rem; font: inherit; font-weight: 600; font-size: 1.05rem; padding: 0.75rem; border: 0; border-radius: 0.5rem; background: var(--accent); color: #fff; cursor: pointer; }
 .inputs button:disabled { opacity: 0.6; cursor: progress; }
+.inputs .signed { display: flex; gap: 0.5rem; }
+.inputs .signed input { flex: 1; min-width: 0; }
+.inputs button.sign { width: 3rem; flex: none; margin-top: 0; padding: 0; background: var(--panel); color: var(--ink); border: 1px solid #c4cad1; font-size: 1.2rem; }
 .engine-status { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0; }
 .error { color: var(--error); font-weight: 600; margin: 0.5rem 0 0; }
 .answer { border-left: 4px solid var(--accent); padding: 0.25rem 0 0.25rem 0.9rem; }
 .answer p { margin: 0.35rem 0; font-size: 1.15rem; }
 .answer p:first-child { font-size: 1.35rem; }
-.answer strong { white-space: nowrap; }
+.answer strong { overflow-wrap: anywhere; }
+.answer p { overflow-wrap: anywhere; }
 .answer.stale, .stale .chart, .stale .facts { opacity: 0.45; }
 .chart { margin: 0 0 1rem; }
 .chart svg { width: 100%; height: auto; display: block; }
