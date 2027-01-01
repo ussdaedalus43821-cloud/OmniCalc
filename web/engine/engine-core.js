@@ -3,7 +3,8 @@
 //
 // It puts the desktop app's own files into Pyodide's virtual file system at
 // the same relative paths as in the repo (src/..., vendor/Nova_Lang/...),
-// checks each one against the build manifest's SHA-256, then imports
+// checks each one against the build manifest's SHA-256 before running any of
+// them, then imports
 // src/host/web_bridge.py, which calls the desktop's app.calculate(). All math
 // happens in NovaLang. This file only moves files and strings around.
 //
@@ -15,18 +16,9 @@
 
   const ROOT = "/omnicalc";
 
-  function hex(buffer) {
-    return Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  }
-
-  async function sha256(bytes) {
-    return hex(await root.crypto.subtle.digest("SHA-256", bytes));
-  }
-
-  // files: [{path, bytes: Uint8Array}], manifest: the build's manifest.json.
-  // Every manifest entry must arrive, unchanged, and nothing else may.
-  async function verify(files, manifest) {
-    const expected = new Map(manifest.files.map((entry) => [entry.path, entry.sha256]));
+  // The file set must match the manifest exactly: nothing missing, nothing extra.
+  function checkFileSet(files, manifest) {
+    const expected = new Set(manifest.files.map((entry) => entry.path));
     if (files.length !== expected.size) {
       throw new Error("engine bundle: expected " + expected.size + " files, got " + files.length);
     }
@@ -34,10 +26,29 @@
       if (!expected.has(file.path)) {
         throw new Error("engine bundle: unexpected file " + file.path);
       }
-      const actual = await sha256(file.bytes);
-      if (actual !== expected.get(file.path)) {
-        throw new Error("engine bundle: " + file.path + " does not match the manifest");
-      }
+    }
+  }
+
+  // Every file's SHA-256, checked in Python (hashlib) before any bundled code
+  // is imported. Python does it, not the browser's crypto.subtle, because
+  // crypto.subtle only exists on https pages, and a phone testing a build
+  // over a home network is on plain http.
+  const VERIFY_PY = [
+    "import hashlib, json",
+    "def _omnicalc_verify(root, manifest_json):",
+    "    changed = []",
+    "    for entry in json.loads(manifest_json)['files']:",
+    "        with open(root + '/' + entry['path'], 'rb') as handle:",
+    "            if hashlib.sha256(handle.read()).hexdigest() != entry['sha256']:",
+    "                changed.append(entry['path'])",
+    "    return json.dumps(changed)",
+  ].join("\n");
+
+  function verifyHashes(pyodide, manifest) {
+    pyodide.runPython(VERIFY_PY);
+    const changed = JSON.parse(pyodide.globals.get("_omnicalc_verify")(ROOT, JSON.stringify(manifest)));
+    if (changed.length) {
+      throw new Error("engine bundle: " + changed.join(", ") + " does not match the manifest");
     }
   }
 
@@ -63,9 +74,10 @@
 
   // Boots the engine: verify, write, import the bridge, check the pin.
   // Returns {novalang, screens, calculate(screenKey, inputs)}.
-  async function start(pyodide, files, manifest) {
-    await verify(files, manifest);
+  function start(pyodide, files, manifest) {
+    checkFileSet(files, manifest);
     writeFiles(pyodide, files);
+    verifyHashes(pyodide, manifest);
     pyodide.runPython("import sys\nif " + JSON.stringify(ROOT) + " not in sys.path: sys.path.insert(0, " + JSON.stringify(ROOT) + ")");
     const bridge = pyodide.pyimport("src.host.web_bridge");
     const booted = JSON.parse(bridge.boot());
@@ -86,7 +98,7 @@
     };
   }
 
-  const api = { start, verify, sha256, parseExact, ROOT };
+  const api = { start, parseExact, ROOT };
   root.OmniCalcEngineCore = api;
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;

@@ -1,8 +1,9 @@
 // OmniCalc's Web Worker: runs the NovaLang engine off the page's main thread,
 // so a long calculation never freezes scrolling or typing.
 //
-// Messages in:  {id, type: "start"} or {id, type: "calculate", screen, inputs}
-// Messages out: {id, ok: true, value} or {id, ok: false, error}
+// Messages in:  {type: "start"} or {type: "calculate", screen, inputs}, each
+//               with a MessagePort to answer on (client.js sends one per request)
+// Answers:      {ok: true, value} or {ok: false, error}, on that port
 //
 // Paths are relative to this file (dist/engine/worker.js): the build puts
 // config.json and manifest.json one folder up and the engine's files under
@@ -60,18 +61,19 @@ function ensureStarted() {
 
 self.onmessage = async (event) => {
   const message = event.data;
+  const port = event.ports[0];
   try {
     const { started, pyodide } = await ensureStarted();
     if (message.type === "start") {
-      self.postMessage({ id: message.id, ok: true, value: { novalang: started.novalang, pyodide, screens: started.screens } });
+      port.postMessage({ ok: true, value: { novalang: started.novalang, pyodide, screens: started.screens } });
     } else if (message.type === "calculate") {
       const answer = started.calculate(message.screen, message.inputs);
       delete answer.raw;
-      self.postMessage({ id: message.id, ok: true, value: answer });
+      port.postMessage({ ok: true, value: answer });
     } else {
       throw new Error("unknown message type " + message.type);
     }
   } catch (error) {
-    self.postMessage({ id: message.id, ok: false, error: String(error && error.message ? error.message : error) });
+    port.postMessage({ ok: false, error: String(error && error.message ? error.message : error) });
   }
 };
