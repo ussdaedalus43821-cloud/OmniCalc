@@ -51,8 +51,16 @@ export def fraction(p, q, digits) {
     if shift < 0 {
         shift = 0
     }
-    let s = pow(10, shift)
-    return norm({lo: p * s // q, hi: ceil_div(p * s, q), e: 0 - shift}, digits)
+    # the 10s that q ends in cancel against 10^shift first (1 / 10^3999
+    # needs no 10^4665)
+    let text = str(q)
+    let zeros = 0
+    while zeros < len(text) - 1 and zeros < shift and text[len(text) - 1 - zeros] == "0" {
+        zeros = zeros + 1
+    }
+    let s = pow(10, shift - zeros)
+    let r = q // pow(10, zeros)
+    return norm({lo: p * s // r, hi: ceil_div(p * s, r), e: 0 - shift}, digits)
 }
 
 # Both at exponent min(a.e, b.e).

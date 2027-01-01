@@ -104,10 +104,25 @@ def iv(v) {
         if v.n == 0 {
             return {kind: "iv", lo: 0, hi: 0, e: 0}
         }
+        if size(v.d) - size(abs(v.n)) > 3500 {
+            # below 10^-3500: within 10^-3600 of 0, on its own side, as the
+            # calculator keeps it (its ends would need 10^4000 and more)
+            let sg = 1
+            if v.n < 0 {
+                sg = -1
+            }
+            return tiny_iv(sg)
+        }
         let r = pw.fraction(v.n, v.d, places())
         return {kind: "iv", lo: r.lo, hi: r.hi, e: r.e}
     }
     return v
+}
+def tiny_iv(sg) {
+    if sg > 0 {
+        return with_sign({kind: "iv", lo: 0, hi: 1, e: -3600}, 1)
+    }
+    return with_sign({kind: "iv", lo: -1, hi: 0, e: -3600}, -1)
 }
 def wrap(r) {
     return {kind: "iv", lo: r.lo, hi: r.hi, e: r.e}
@@ -310,6 +325,15 @@ def exp_at(a, b) {
 }
 
 def exp_iv(x) {
+    # |x| < 10^-(P+1), P = places + 8: e^x is within a unit of 1 there
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end == 0 or size(big_end) + x.e < 0 - (p_ + 1) {
+        return with_sign({kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}, 1)
+    }
     let e_ = ends(x)
     let low = exp_at(e_[0], e_[2])
     let high = exp_at(e_[1], e_[2])
@@ -463,6 +487,21 @@ def sin_cos_small(a, b, s_) {
 }
 
 def sin_cos_iv(x) {
+    # |x| < 10^-(P/2 + 1), P = places + 8: x^3/6 is under x 10^-P, so sin x
+    # is x times [1 - 10^-P, 1] and cos x is in [1 - 10^-P, 1] (no 10^-3999
+    # written out to its own scale)
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end > 0 and size(big_end) + x.e < 0 - (p_ // 2 + 1) {
+        let near_one = {kind: "iv", lo: ten(p_) - 1, hi: ten(p_), e: 0 - p_}
+        return [with_sign(vmul(x, near_one), sign_of(x)), near_one]
+    }
+    if big_end == 0 {
+        return [vint(0), vint(1)]
+    }
     let mx = middle(x)
     let m = mx[0]
     let pi2 = vmul(vint(2), pi_iv())
@@ -654,13 +693,52 @@ def ln_of(v) {
         if v.n == v.d {
             return vint(0)
         }
+        if size(v.n) > 700 or size(v.d) > 700 {
+            # ln(x) = ln(x / 10^k) + k ln 10, with x / 10^k reduced to lowest
+            # terms first (10^-3999 is 1 / 1 times 10^-3999)
+            let k = size(v.n) - size(v.d)
+            let top = v.n
+            let bottom = v.d
+            if k < 0 {
+                top = top * ten(0 - k)
+            } else {
+                bottom = bottom * ten(k)
+            }
+            let g = euclid(top, bottom)
+            top = top // g
+            bottom = bottom // g
+            if size(top) > 700 or size(bottom) > 700 {
+                fail("ln of a number with this many digits")
+            }
+            let rest = vint(0)
+            if top != bottom {
+                rest = ln_at(top, bottom)
+            }
+            return vadd(rest, vmul(vint(k), ln_at(10, 1)))
+        }
         return ln_at(v.n, v.d)
     }
     return ln_iv(v)
 }
 
+def euclid(x, y) {
+    let a = abs(x)
+    let b = abs(y)
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    return a
+}
+
 def exp_of(v) {
     if is_q(v) {
+        if v.n != 0 and size(v.d) - size(abs(v.n)) > places() + 10 {
+            # |x| < 10^-(P+9): e^x is within a unit of 1 at P = places + 8
+            let p_ = places() + 8
+            return with_sign({kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}, 1)
+        }
         return exp_at(v.n, v.d)
     }
     return exp_iv(v)
@@ -704,6 +782,16 @@ def sinh_at(a, b) {
 }
 
 def sinh_iv(x) {
+    # |x| < 10^-(P/2 + 1): x <= sinh x <= x (1 + 10^-P) for x > 0
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end > 0 and size(big_end) + x.e < 0 - (p_ // 2 + 1) {
+        let near_one = {kind: "iv", lo: ten(p_), hi: ten(p_) + 1, e: 0 - p_}
+        return with_sign(vmul(x, near_one), sign_of(x))
+    }
     let e_ = ends(x)
     return hull(sinh_at(e_[0], e_[2]), sinh_at(e_[1], e_[2]))
 }
@@ -806,7 +894,7 @@ def call_trans(name, vals, angle) {
         let up = exp_of(a)
         let down = exp_iv(vneg(x))
         if is_q(a) {
-            down = exp_at(0 - a.n, a.d)
+            down = exp_of(q(0 - a.n, a.d))
         }
         if name == "sinh" {
             return vmul(vsub(up, down), wrap(pw.fraction(1, 2, places())))
@@ -843,8 +931,8 @@ def floor_iv(x, what) {
     if abs(e_[1]) > top {
         top = abs(e_[1])
     }
-    if top > 0 and size(top) - size(e_[2]) >= 600 {
-        fail("floor of a value above 10^600 that isn't exact")
+    if top > 0 and size(top) - size(e_[2]) >= 650 {
+        fail("floor of a value above 10^650 that isn't exact")
     }
     let a = e_[0] // e_[2]
     let b = e_[1] // e_[2]
@@ -857,6 +945,9 @@ def floor_iv(x, what) {
     }
     if not STATE.final {
         undecided("floor")
+    }
+    if b - a >= 2 {
+        fail("floor whose whole part isn't settled")
     }
     edge_note(what)
     return q(b, 1)
@@ -1139,7 +1230,21 @@ def result_of(tree, v, label, children_stepped) {
     }
     return out
 }
-def result_node(v, label, children_stepped) {
+def result_node(v0, label, children_stepped) {
+    let v = v0
+    if not is_q(v) {
+        let small = abs(v.lo)
+        if abs(v.hi) > small {
+            small = abs(v.hi)
+        }
+        if small > 0 and size(small) + v.e <= -3500 {
+            if sign_of(v0) == 0 {
+                v = {kind: "iv", lo: -1, hi: 1, e: -3600}
+            } else {
+                v = tiny_iv(sign_of(v0))
+            }
+        }
+    }
     if not is_q(v) {
         let top = abs(v.lo)
         if abs(v.hi) > top {

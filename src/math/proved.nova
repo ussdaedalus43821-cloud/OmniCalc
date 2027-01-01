@@ -32,7 +32,7 @@ let MAX_EXP = 5000
 # digits would run past the 4,000-digit integers at 640 places. All three
 # methods refuse them the same way.
 let BIG_EXP = 2763
-let BIG_WHOLE = "floor, ceil, round and mod of a value above 10^600 that isn't exact can't be proved"
+let BIG_WHOLE = "floor, ceil, round and mod of a value above 10^650 that isn't exact can't be proved"
 let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
 let MAX_STEPS = 60
 let CTX = {places: 40, final: false, notes: [], steps: [], cache: {}}
@@ -66,12 +66,40 @@ def is_range(v) {
 }
 
 # ================================================================ ranges
+# A value below 10^-3500 on one side of 0, or either: within 10^-3600 of
+# 0 (all three methods keep such values this way, as their digits would
+# need integers past 4,000 digits).
+def tiny_range(sgn) {
+    if sgn > 0 {
+        return signed(make(0, 1, 3600), 1)
+    }
+    if sgn < 0 {
+        return signed(make(-1, 0, 3600), -1)
+    }
+    return make(-1, 1, 3600)
+}
+
 def from_exact(v, p) {
+    if v.num != 0 and size(v.den) - size(abs(v.num)) > 3500 {
+        let sg = 1
+        if v.num < 0 {
+            sg = -1
+        }
+        return tiny_range(sg)
+    }
     # a small value gets more places, so it keeps its significant digits
     let q = p
     let short = size(v.den) - size(v.num)
     if v.num != 0 and short > 0 {
         q = p + short + 1
+    }
+    # no more than 3,600 places: below 10^-3600 a value is within a unit
+    # of 0 there (and keeps its sign, below)
+    if q > 3600 and q > p {
+        q = 3600
+        if p > q {
+            q = p
+        }
     }
     # cancel the 10s that the denominator ends in against 10^q first
     # (10^-3999 at 4,056 places needs no 10^4056)
@@ -85,7 +113,13 @@ def from_exact(v, p) {
         top = top - k
         bottom = bottom // ten(k)
     }
-    return {kind: "range", lo: v.num * ten(top) // bottom, hi: ceil_div(v.num * ten(top), bottom), p: q}
+    let sgn = 0
+    if v.num > 0 {
+        sgn = 1
+    } else if v.num < 0 {
+        sgn = -1
+    }
+    return signed({kind: "range", lo: v.num * ten(top) // bottom, hi: ceil_div(v.num * ten(top), bottom), p: q}, sgn)
 }
 
 def as_range(v, p) {
@@ -393,6 +427,11 @@ def exp_point(n_, d_) {
 
 # ... with `extra` more places than usual (ln near 1 needs them).
 def exp_point_at(n_, d_, extra) {
+    if n_ != 0 and size(d_) - size(abs(n_)) > working() + extra + 10 {
+        # |x| < 10^-(w + 9): e^x is within a unit of 1 at w + 4 places
+        let w = working() + extra + 4
+        return signed(make(ten(w) - 1, ten(w) + 1, w), 1)
+    }
     let whole = n_ // d_
     if whole < 0 - MAX_EXP {
         # below e^-5000 (about 10^-2171): proved to lie between 0 and
@@ -436,17 +475,33 @@ def above(r, a, b) {
 
 # ln(a / b) for a whole a, b > 0 with a != b: Halley's method on exp, then
 # certified by exp itself: exp(lo) <= a / b <= exp(hi).
+def common(x, y) {
+    let a = abs(x)
+    let b = abs(y)
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    return a
+}
+
 def ln_point(a, b) {
     # ln(a / b) = ln(a / (b 10^k)) + k ln 10, with the first near 1 to 10:
     # ln of 10^-1000 needs no 1000-digit exp
     let k10 = size(a) - size(b)
     if k10 >= 2 or k10 <= -2 {
-        let inner = {}
+        let top = a
+        let bottom = b
         if k10 > 0 {
-            inner = ln_point_near(a, b * ten(k10))
+            bottom = b * ten(k10)
         } else {
-            inner = ln_point_near(a * ten(0 - k10), b)
+            top = a * ten(0 - k10)
         }
+        # in lowest terms (3 / 10^3999 times 10^3999 is 3, not a
+        # 4,000-digit fraction)
+        let g = common(top, bottom)
+        let inner = ln_point_near(top // g, bottom // g)
         let ln10 = ln_point_near(10, 1)
         return radd(inner, rscale_int(ln10, k10))
     }
@@ -532,6 +587,20 @@ def ln_range(r) {
 # sin t and cos t for an exact |t| <= 1 = n_ / d_, Taylor (alternating).
 def sin_small(n_, d_, q) {
     let s = ten(q)
+    if n_ != 0 and 2 * (size(d_) - size(abs(n_))) > q + 2 {
+        # x^2 < 10^-q: x - x^3/6 <= sin x <= x sits within a unit of x,
+        # on x's side of 0 (no d^2 of 8,000 digits)
+        let t = abs(n_)
+        let lo = s * t // d_ - 1
+        if lo < 0 {
+            lo = 0
+        }
+        let out = signed(make(lo, ceil_div(s * t, d_), q), 1)
+        if n_ < 0 {
+            return rneg(out)
+        }
+        return out
+    }
     def divisor(j) {
         return (2 * j + 2) * (2 * j + 3)
     }
@@ -545,6 +614,10 @@ def sin_small(n_, d_, q) {
 
 def cos_small(n_, d_, q) {
     let s = ten(q)
+    if n_ != 0 and 2 * (size(d_) - size(abs(n_))) > q + 2 {
+        # x^2 < 10^-q: 1 - x^2/2 <= cos x <= 1, within a unit of 1
+        return make(s - 1, s, q)
+    }
     def divisor(j) {
         return (2 * j + 1) * (2 * j + 2)
     }
@@ -564,6 +637,9 @@ def sin_cos_point(n_, d_) {
     let q = working() + 4
     if magnitude < 0 {
         q = q - magnitude
+    }
+    if q > 3600 {
+        q = 3600
     }
     let k = 0
     if magnitude >= 0 {
@@ -784,9 +860,21 @@ def sinh_point(n_, d_) {
         return make(0, 0, working())
     }
     let q = working() + 4
-    let short = size(d_) - size(n_)
+    let short = size(d_) - size(abs(n_))
     if short > 0 {
         q = q + short
+    }
+    if q > 3600 {
+        q = 3600
+    }
+    if 2 * short > q + 2 {
+        # x^2 < 10^-q: x <= sinh x <= x (1 + x^2), within a unit of x
+        let t = abs(n_)
+        let out = signed(make(ten(q) * t // d_, ceil_div(ten(q) * t, d_) + 1, q), 1)
+        if n_ < 0 {
+            return rneg(out)
+        }
+        return out
     }
     let s = ten(q)
     let x = abs(n_)
@@ -987,7 +1075,7 @@ def transcendental(name, vals, options) {
 
 # ================================================================ whole-number functions on ranges
 def floor_of(r, what) {
-    if rsize(r) - r.p > 600 {
+    if rsize(r) - r.p > 650 {
         fail(BIG_WHOLE)
     }
     let s = ten(r.p)
@@ -1002,6 +1090,9 @@ def floor_of(r, what) {
     }
     if not CTX.final {
         undecided(what)
+    }
+    if b - a >= 2 {
+        fail(BIG_WHOLE)
     }
     # the value is within 10^-places of the whole number b
     note(edge_note(what))
@@ -1117,6 +1208,17 @@ def top_of(r) {
 # write out). Whole exponents up to 64 multiply; others go by exp(y ln |x|).
 def power_range(base, exponent) {
     let p = working()
+    if base.kind == "exact" and base.num > 0 and exponent.kind == "exact" and exponent.num == 1 and exponent.den >= 2 and size(base.den) - size(base.num) >= 600 {
+        # the k-th root of an exact x below 10^-600: x = y 10^(-k j) with y
+        # near 1, so root(x) = root(y) at j more places
+        let k = exponent.den
+        let j = (size(base.den) - size(base.num)) // k
+        let r = power_range(sci.exact(base.num * ten(k * j), base.den), exponent)
+        if r.kind == "exact" {
+            r = from_exact(r, p)
+        }
+        return make(r.lo, r.hi, r.p + j)
+    }
     let b = as_range(base, p)
     let s = rsign(b)
     let whole_power = exponent.kind == "exact" and exponent.den == 1
@@ -1413,9 +1515,13 @@ def exact_leaf(v, tree) {
 }
 
 # A node from its value, label and whether any operand was a step.
-def result_node(v, label, children_stepped) {
+def result_node(v0, label, children_stepped) {
+    let v = v0
     if is_range(v) and rsize(v) - v.p > 1200 {
         fail(BEYOND)
+    }
+    if is_range(v) and (v.lo != 0 or v.hi != 0) and rsize(v) - v.p <= -3500 {
+        v = tiny_range(known(v0))
     }
     if is_range(v) or children_stepped {
         append(CTX.steps, [label, v])

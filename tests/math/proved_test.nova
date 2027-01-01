@@ -1,5 +1,5 @@
 # module: proved
-# expect: 28
+# expect: 29
 #
 # The Math screen's proved calculator (src/math/proved.nova): every shown
 # digit of an irrational answer certified, against a 60-digit reference
@@ -69,8 +69,11 @@ t.check("a range above 10^1200 is refused, never an overflow; steps below it are
 
 # ---- Genesis, PR 24 third round
 t.check("ceil and floor of a value known above or below 0, however tiny", [shown("ceil((18! ^ sinh(-19))) + 12"), shown("ceil(2^-10000)"), shown("floor(-2^-10000)"), shown("ceil(root(10^-3999, 3))")], ["13", "1", "-1", "1"])
-t.check("floor of a non-exact value above 10^600 is refused, not guessed", "above 10^600" in error_of("floor(exp(2302))"), true)
+t.check("floor of a non-exact value above 10^650 is refused, not guessed; below it, pinned", ["above 10^650" in error_of("floor(exp(2302))"), shown("mod(10^600 * pi, 1)")], [true, "0.000568127145264"])
 t.check("roots of 10^-3999 keep their digits", [shown("root(10^-3999, 3)"), shown("root(10^-3999, 2)"), shown("ln(root(10^-3999, 3))")], ["1e-1333", "3.16227766017e-2000", "-3069.34592896"])
 t.check("tanh just below 2303 and the 0 note for values within 10^-640 of 0", [shown("tanh(2300)"), shown("tanh(-2302)"), shown("sin(pi + 1/10^650)"), shown("1 - cos(1/10^700)")], ["1", "-1", "0", "0"])
+
+# ---- Genesis, PR 24 fourth round
+t.check("tiny exact values in other functions, and floors of values near 10^600", [shown("cos(10^-3999)"), shown("cosh(10^-3999)"), shown("exp(10^-3999)"), shown("ln(10^-3999)"), shown("log10(10^-3999)"), shown("ln(3/10^3999)"), shown("sin(10^-3999)"), shown("floor(10^600 * pi) - floor(10^600 * pi)")], ["1", "1", "1", "-9208.03778688", "-3999", "-9206.93917459", "0", "0"])
 
 t.finish()
