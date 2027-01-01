@@ -1,0 +1,166 @@
+{
+ "novalang_version": "2.3.0",
+ "novalang_commit": "7190bde30aa0c03a76af0661a3937a87e3a760b6",
+ "files": [
+  {
+   "path": "src/app/amortization_screen.nova",
+   "sha256": "87d6c00b0e36ecbace8b57001c606a10bcd1935bce726376263cb534ced2c415",
+   "bytes": 3201
+  },
+  {
+   "path": "src/app/debt_payoff_screen.nova",
+   "sha256": "b9c1b0c1a8f0a199a977438ebd47626e3e13e180b4fae677b97fb2d92f4d19ed",
+   "bytes": 4690
+  },
+  {
+   "path": "src/app/investments_screen.nova",
+   "sha256": "4f6e2a724ddca7ba94c2342aad1d1e9ef5d5335d84c75338e22b396e24d17ebc",
+   "bytes": 9540
+  },
+  {
+   "path": "src/app/math_screen.nova",
+   "sha256": "60ccb7d107b6c8a462eae24a8700f89bbbf517217157f7f59ee1752afc47c93a",
+   "bytes": 3449
+  },
+  {
+   "path": "src/app/mortgage_screen.nova",
+   "sha256": "b092f97a5f8dc2539405a81a514be6d90c111ceece2470668d54ea24906b513e",
+   "bytes": 9002
+  },
+  {
+   "path": "src/app/parse_helpers.nova",
+   "sha256": "ae4150636e593f49a36b2d23c0467e99d2fb920969888f0209c5c7bd504a7cb7",
+   "bytes": 3265
+  },
+  {
+   "path": "src/app/refinance_screen.nova",
+   "sha256": "f093ed6ff5a5acbdd49a3413899bc3592c2565e68df05c08b947e4369c32d53f",
+   "bytes": 3640
+  },
+  {
+   "path": "src/app/savings_screen.nova",
+   "sha256": "f0693f8f8e4a116c0d5942fd4ac741e3e4f5aebafb410ddcd843b4e23a8a5cca",
+   "bytes": 6301
+  },
+  {
+   "path": "src/core/dates.nova",
+   "sha256": "0f8000666979997b46a8bddb104829c6111c52f40be01f86b76831dab5e99a28",
+   "bytes": 4376
+  },
+  {
+   "path": "src/core/money.nova",
+   "sha256": "d595c0a33483019be62a34b57b7f4d1ab6724338f05da96b84a58cf774507906",
+   "bytes": 5484
+  },
+  {
+   "path": "src/core/numbers.nova",
+   "sha256": "01dd2ce1ad4ca11503e59ede15dc6ccd1198ecda1d81c1db5b207fd0b8968a82",
+   "bytes": 1827
+  },
+  {
+   "path": "src/core/parse.nova",
+   "sha256": "ca90382a3b7eda13d55ce842e1d2ed34271f080a82d8388f11f6a0fad100c586",
+   "bytes": 3215
+  },
+  {
+   "path": "src/core/rates.nova",
+   "sha256": "00a631fd79b10df23477e6bf00928b35800142db15804d5daa684c0e4e3b6781",
+   "bytes": 1985
+  },
+  {
+   "path": "src/finance/amortization.nova",
+   "sha256": "b28e04498a7d360b506c59a5754e319df4d487890bb0309ff3cec65ddc998f14",
+   "bytes": 9562
+  },
+  {
+   "path": "src/finance/cashflow.nova",
+   "sha256": "366c533e0ee78faeb30f64119d589778171a8baf8e0dd427af7472b96a5b029d",
+   "bytes": 30600
+  },
+  {
+   "path": "src/finance/debt_payoff.nova",
+   "sha256": "ae3404079e50602c0560fed70637c54252adaa04b603508daaa0391cb5c40342",
+   "bytes": 8436
+  },
+  {
+   "path": "src/finance/investments.nova",
+   "sha256": "7edbd5607a59b6c887ae026804f416d7edb928d4e9b7c02375d9f5f78081f333",
+   "bytes": 10138
+  },
+  {
+   "path": "src/finance/refinance.nova",
+   "sha256": "d5b496385af603b586550b9e4f351b51861bfb8a1c97b013bfbbaf73622f2e6f",
+   "bytes": 5216
+  },
+  {
+   "path": "src/finance/tvm.nova",
+   "sha256": "786489a59f2ae8b8240eb9294bb11fe1d5916f29910f02fb8b9193e2b1e24ce4",
+   "bytes": 13066
+  },
+  {
+   "path": "src/host/__init__.py",
+   "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "bytes": 0
+  },
+  {
+   "path": "src/host/app.py",
+   "sha256": "be157d518968a5ac06f230c345eef8c043f5249ee3401fe1278a17c010caaa07",
+   "bytes": 21513
+  },
+  {
+   "path": "src/host/nova_runtime.py",
+   "sha256": "6abf6db1d442ca57df3657fb94b122e75400d5643007ee240bc7da63914e3c97",
+   "bytes": 2446
+  },
+  {
+   "path": "src/host/web_bridge.py",
+   "sha256": "91ce33e1ad4216d8f7811472defa9b27cf76477180ecfa730a24bd7926d4b799",
+   "bytes": 3244
+  },
+  {
+   "path": "src/host/web_render.py",
+   "sha256": "ef6db798552788c2f914223be8d4d0139a623d3b1a81e474bf832838ce7d17ac",
+   "bytes": 7471
+  },
+  {
+   "path": "src/math/datetime.nova",
+   "sha256": "25683b77ef1c05e96b795a5c3d0e2fb110d634bc48f89612177a5ad679b1e242",
+   "bytes": 7029
+  },
+  {
+   "path": "src/math/scientific.nova",
+   "sha256": "99c7be0cc621a4e6a45e9e5fad12ade7c8c45f6fc786a3f413cd20c18e6178c6",
+   "bytes": 30642
+  },
+  {
+   "path": "src/math/units.json",
+   "sha256": "c5c56a1ae52c58c3c63cbf1c297ec9d74c204df474705678a38fbce2f8991416",
+   "bytes": 12406
+  },
+  {
+   "path": "src/math/units.nova",
+   "sha256": "732e484ddf9cf6291096915d45a8465067f279e73c0528e310d156db15b4b91a",
+   "bytes": 6173
+  },
+  {
+   "path": "vendor/Nova_Lang/novalang.py",
+   "sha256": "23f12b5c4b51c6d31f529bb4526b7563ec14b803751d4f31f77eb2d6f1faef16",
+   "bytes": 448879
+  },
+  {
+   "path": "vendor/Nova_Lang/tools/nova-typecheck.py",
+   "sha256": "4e83fa52acc4bc3ff47323f12eb67d26b528811e1ef424583c6b1e408e67fc1d",
+   "bytes": 35406
+  },
+  {
+   "path": "vendor/Nova_Lang/tools/nova_ast.py",
+   "sha256": "bfe130f68faad19b9acf718d114775f86eaf8b2caae1d74e6f52f7b87038f066",
+   "bytes": 11930
+  },
+  {
+   "path": "vendor/Nova_Lang/tools/nova_scope.py",
+   "sha256": "95e0f8edcb61a19fd2e2463bea6f0e10350cf1d0673167c0a897e4ff4502af80",
+   "bytes": 12066
+  }
+ ]
+}
