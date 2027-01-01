@@ -1,5 +1,5 @@
 # module: investment_check
-# expect: 22
+# expect: 24
 #
 # The Investments self-check: CAGR and XIRR proved inside their 0.01%
 # rounding two independent ways (powers and roots; logs and exponentials),
@@ -113,5 +113,11 @@ def tamper_each(typed) {
 }
 let tally = tamper_each(example)
 t.check("every shown figure changed by one unit is caught: all " + str(tally[1]), tally[0], tally[1])
+
+let retyped = screen.calculate(example[0], example[1])
+retyped.column_kinds[5] = "text"
+t.check("a column shown as the wrong type (200.00 as 20000): outvoted", sc.verify("investments", example, retyped, []).outvoted, 1)
+let ancient = run([[["A", "1", "100.00", "150.00", "0001-01-01"], ["A", "1", "100.00", "150.00", "1500-06-01"]], "2027-01-01"], [])
+t.check("lots from the year 1 and 1500: verified (no 4,000-digit limit)", ancient.status, "verified")
 
 t.finish()
