@@ -30,6 +30,7 @@ let ASSUMPTIONS = [
     "Cost basis = shares x cost per share summed over a symbol's lots, rounded once to the cent; value likewise at the current price.",
     "Annualized return: one dated lot = CAGR over actual days / 365; several dated lots = money-weighted (XIRR); blank dates = not shown.",
     "Portfolio return = XIRR of every purchase and today's total value, shown only when every lot has a date.",
+    "Annualized returns above 1,048,576% a year, and money-weighted ones below -99.99% (a huge gain or loss over a few days), aren't shown.",
     "A position or portfolio worth $0 has lost everything: a -100% return, stated exactly (there is no XIRR root to find).",
     "Allocation weights are whole basis points that sum to exactly 100.00% (largest remainder)."
 ]
@@ -44,8 +45,17 @@ def blank(row) {
 }
 
 # A rate {num, den} (micro-units) as a percent with 2 decimals: {value, scale}.
+# Above 1,048,576% a year (the top of XIRR's search) it isn't shown: {}. Such
+# rates come only from annualizing a big gain over a few days, and a float
+# can't give their digits exactly (the self-check found 116-digit CAGRs
+# wrong past the 16th digit).
+let TOP_PERCENT = 104857600
 def percent_of_rate(rate) {
-    return {value: money.round_half_up(rate.num * 100 * pow(10, PERCENT_SCALE), rate.den * rates.MICRO), scale: PERCENT_SCALE}
+    let hundredths = money.round_half_up(rate.num * 100 * pow(10, PERCENT_SCALE), rate.den * rates.MICRO)
+    if hundredths > TOP_PERCENT {
+        return {}
+    }
+    return {value: hundredths, scale: PERCENT_SCALE}
 }
 
 def sort_by_date(flows) {
@@ -95,6 +105,20 @@ def money_weighted(lots, value_minor, as_of, unit) {
     return cf.xirr(ordered)
 }
 
+# A money-weighted return as shown: {} when it lies outside the range XIRR
+# searches (-99.99% .. 1,048,576% a year), which only a huge gain or loss
+# over a few days reaches (this used to stop the whole screen with an error).
+def shown_money_weighted(lots, value_minor, as_of, unit) {
+    try {
+        return percent_of_rate(money_weighted(lots, value_minor, as_of, unit))
+    } catch problem {
+        if "no XIRR between" in str(problem) {
+            return {}
+        }
+        throw(problem)
+    }
+}
+
 export def calculate(rows, as_of_text) {
     let as_of = inputs.date(as_of_text, "as-of date")
     if type(rows) != "list" {
@@ -113,8 +137,13 @@ export def calculate(rows, as_of_text) {
             if symbol == "" {
                 throw("parse: position row " + str(i + 1) + " needs a symbol")
             }
-            let date_serial = -1
+            # A date is present or not (has_date): serials before 1970-01-01
+            # are negative, so a serial can't double as "no date" (Genesis,
+            # PR 23: a 1969 purchase lost its return).
+            let date_serial = 0
+            let has_date = false
             if trim(row[4]) != "" {
+                has_date = true
                 date_serial = inputs.date(row[4], symbol + " purchase date")
                 if date_serial > as_of {
                     throw("parse: " + symbol + " purchase date is after the as-of date")
@@ -122,7 +151,7 @@ export def calculate(rows, as_of_text) {
             } else {
                 all_dated["yes"] = false
             }
-            let lot = {date_serial: date_serial, shares: inputs.shares(row[1], symbol + " shares"), price_per_share: inputs.amount(row[2], symbol + " cost per share")}
+            let lot = {date_serial: date_serial, has_date: has_date, shares: inputs.shares(row[1], symbol + " shares"), price_per_share: inputs.amount(row[2], symbol + " cost per share")}
             let price = inputs.amount(row[3], symbol + " current price")
             if symbol in index {
                 let position = positions[index[symbol]]
@@ -158,24 +187,24 @@ export def calculate(rows, as_of_text) {
             gain_pct = {value: money.round_half_up(gain * 100 * pow(10, PERCENT_SCALE), basis.cost.minor), scale: PERCENT_SCALE}
         }
         let annualized = {}
-        let dated = {yes: true, single_date: position.lots[0].date_serial}
+        let dated = {yes: true, single: true, single_date: position.lots[0].date_serial}
         for lot in position.lots {
-            if lot.date_serial < 0 {
+            if not lot.has_date {
                 dated["yes"] = false
             }
             if lot.date_serial != dated.single_date {
-                dated["single_date"] = -2
+                dated["single"] = false
             }
             append(portfolio_lots, lot)
         }
         if dated.yes and basis.cost.minor > 0 {
-            if dated.single_date >= 0 {
+            if dated.single {
                 let days = as_of - dated.single_date
                 if days > 0 {
                     annualized = percent_of_rate(inv.cagr(basis.cost, value, {num: days, den: 365}).rate)
                 }
             } else {
-                annualized = percent_of_rate(money_weighted(position.lots, value.minor, as_of, unit))
+                annualized = shown_money_weighted(position.lots, value.minor, as_of, unit)
             }
         }
         append(table, [position.symbol, {value: basis.shares.num * pow(10, inputs.SHARES_SCALE) // basis.shares.den, scale: inputs.SHARES_SCALE}, basis.average_cost.minor, basis.cost.minor, position.current_price.minor, value.minor, gain, gain_pct, annualized])
@@ -197,7 +226,7 @@ export def calculate(rows, as_of_text) {
             }
         }
         if earliest.serial < as_of {
-            portfolio_return = percent_of_rate(money_weighted(portfolio_lots, totals.value, as_of, unit))
+            portfolio_return = shown_money_weighted(portfolio_lots, totals.value, as_of, unit)
         }
     }
 

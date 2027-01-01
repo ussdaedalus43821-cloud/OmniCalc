@@ -284,6 +284,10 @@ Behavior that is deliberately not exact.
 - The result is returned as a rate `{num, den}` with 1e-12 precision, plus the float.
 - It matches a 50-digit reference within 1e-10 (1e-12 for the RRI case) and Excel's RRI example
   to Excel's 7 shown digits.
+- **Shown values are proved** (PR 23): the Investments self-check proves, in whole numbers and two
+  independent ways, which 0.01% each shown CAGR and XIRR rounds to (`src/check/investment_check.nova`).
+  A float that lands in the wrong 0.01% (a return exactly on a rounding edge) is outvoted, and the
+  proved percent is shown with a warning.
 
 ### XNPV / XIRR discount factors are binary floats (M4)
 - **What.** `cashflow.xnpv`/`xirr` discount each flow by `(1 + rate)^(days / 365)` using
