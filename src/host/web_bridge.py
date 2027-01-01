@@ -9,7 +9,8 @@ strings and JSON through and does NO arithmetic, like app.py
 
 JavaScript calls (web/engine/engine-core.js):
     boot()                          -> JSON: {novalang, screens}
-    calculate_json(key, inputs)     -> JSON: {ok: true, result, html, ms} or {ok: false, error, ms}
+    calculate_json(key, inputs)     -> JSON: {ok: true, result, html: {answer, details}, ms}
+                                       or {ok: false, error, ms}
 
 Results are exactly what app.calculate returns (ints, scales, strings). For a
 screen that has a web page (web_render.PAGES) the answer also carries the

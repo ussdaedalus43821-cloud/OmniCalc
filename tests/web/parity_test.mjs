@@ -136,7 +136,7 @@ for (const item of reference.cases) {
     const page = (config.pages || {})[item.screen];
     if (page) {
       const built = fs.readFileSync(path.join(dist, page), "utf8");
-      if (typeof answer.html !== "string" || !built.includes(answer.html)) {
+      if (!answer.html || !built.includes(answer.html.answer) || !built.includes(answer.html.details)) {
         fail(page + ": the pre-rendered answer differs from the browser engine's");
       } else {
         prerendered.push(page);

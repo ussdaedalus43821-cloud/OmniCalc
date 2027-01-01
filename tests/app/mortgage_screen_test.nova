@@ -1,5 +1,5 @@
 # module: mortgage_screen
-# expect: 27
+# expect: 28
 #
 # The mortgage screen. Its loan math is the amortization screen's, so the
 # canonical case is checked against amortization_screen.calculate() on the
@@ -62,6 +62,10 @@ let e = screen.calculate("400000", "80000", "6.5", "30", "200")
 let e_same = amortization.calculate("320000", "6.5", "360", "200")
 t.check("extra payments: payoff month matches the amortization screen", e.payoff_period, e_same.payoff_period)
 t.check("extra payments: the saving is against the same loan with none", e.answer_saving, {before: "Your extra payments pay it off 6 years 7 months sooner and save ", amount: same.total_interest - e_same.total_interest, after: " in interest."})
+
+let tiny = screen.calculate("400000", "80000", "6.5", "30", "0.01")
+let tiny_same = amortization.calculate("320000", "6.5", "360", "0.01")
+t.check("a tiny extra payment doesn't claim an earlier payoff", tiny.answer_saving, {before: "Your extra payments save ", amount: same.total_interest - tiny_same.total_interest, after: " in interest, but the loan is still paid off in the same month."})
 
 t.check("duration: years and months", [screen.duration_text(291), screen.duration_text(13), screen.duration_text(12), screen.duration_text(5)], ["24 years 3 months", "1 year 1 month", "1 year", "5 months"])
 

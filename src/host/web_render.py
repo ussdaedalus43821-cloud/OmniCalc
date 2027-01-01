@@ -1,4 +1,5 @@
-"""The website's HTML for a calculator: its form and its result.
+"""The website's HTML for a calculator: its form and its result, in two
+parts: the answer in words (top of the page) and the details under it.
 
 One renderer serves both places the site draws a result:
   - tools/build_web.py runs it on CPython at build time, so every page
@@ -99,20 +100,27 @@ def chart_html(chart, result):
     return "".join(parts)
 
 
-def render_result(screen_key, result):
-    """The result area: the answer in words, then the chart, key facts,
-    tables and assumptions."""
-    screen = app.SCREENS_BY_KEY[screen_key]
-    answer = []
-    facts = []
-    for key, label, kind in screen["summary"]:
+def render_answer(screen_key, result):
+    """The answer in words: the screen's answer_* phrases, one paragraph each.
+    It goes at the top of the page, above the form on a phone."""
+    lines = []
+    for key, label, kind in app.SCREENS_BY_KEY[screen_key]["summary"]:
         value = result[key]
         if kind == "phrase" and key.startswith("answer_"):
             if "amount" in value or value["before"] or value["after"]:
-                answer.append("<p>{}</p>".format(phrase_html(value, result)))
-        else:
-            facts.append("<div><dt>{}</dt><dd>{}</dd></div>".format(esc(label), esc(value_text(value, kind, result))))
-    parts = ["<section class=\"answer\" aria-live=\"polite\">{}</section>".format("".join(answer))]
+                lines.append("<p>{}</p>".format(phrase_html(value, result)))
+    return "".join(lines)
+
+
+def render_details(screen_key, result):
+    """Everything under the answer: the chart, key facts, tables and
+    assumptions."""
+    facts = []
+    for key, label, kind in app.SCREENS_BY_KEY[screen_key]["summary"]:
+        if kind == "phrase" and key.startswith("answer_"):
+            continue
+        facts.append("<div><dt>{}</dt><dd>{}</dd></div>".format(esc(label), esc(value_text(result[key], kind, result))))
+    parts = []
     if "chart" in result:
         parts.append(chart_html(result["chart"], result))
     if facts:
@@ -125,6 +133,11 @@ def render_result(screen_key, result):
     items = "".join("<li>{}</li>".format(esc(line)) for line in result["assumptions"])
     parts.append("<details><summary>How this was calculated</summary><ul>{}</ul></details>".format(items))
     return "".join(parts)
+
+
+def render_result(screen_key, result):
+    """Both parts of a result, as the page fills them in: {answer, details}."""
+    return {"answer": render_answer(screen_key, result), "details": render_details(screen_key, result)}
 
 
 def render_form(screen_key):

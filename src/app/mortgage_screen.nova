@@ -11,7 +11,8 @@
 #   - the answer in words, as phrases ({before, amount, after}): the monthly
 #     payment, the interest and how long it takes, and (with extra payments)
 #     how much sooner it is paid off and how much interest that saves, worked
-#     out against the same loan with no extra payments;
+#     out against the same loan with no extra payments (an extra payment too
+#     small to finish a month sooner says so instead);
 #   - a yearly table: [year, interest, principal, balance], whose interest
 #     and principal columns add up exactly to the schedule's totals;
 #   - chart: the yearly interest and principal as stacked bars, already laid
@@ -31,7 +32,7 @@ let MAX_YEARS = 50
 
 # The chart's coordinate system (an SVG viewBox; the browser scales it).
 let CHART_WIDTH = 640
-let CHART_HEIGHT = 260
+let CHART_HEIGHT = 262
 let PLOT_LEFT = 8
 let PLOT_TOP = 12
 let PLOT_WIDTH = 624
@@ -139,7 +140,7 @@ def chart(years) {
         upper_name: "Interest",
         peak: peak,
         axis_label: "Year",
-        label_y: base + 16,
+        label_y: base + 26,
         bars: bars,
         labels: labels
     }
@@ -174,10 +175,21 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
     let saving = {before: "", after: ""}
     if extra.minor > 0 {
         let plain = am.schedule_table(principal, monthly, months, payment, money.make(0, SCALE, CURRENCY), [])
-        saving = {
-            before: "Your extra payments pay it off " + duration_text(plain.payoff_period - table.payoff_period) + " sooner and save ",
-            amount: plain.total_interest - table.total_interest,
-            after: " in interest."
+        let sooner = plain.payoff_period - table.payoff_period
+        let saved = plain.total_interest - table.total_interest
+        if sooner > 0 {
+            saving = {
+                before: "Your extra payments pay it off " + duration_text(sooner) + " sooner and save ",
+                amount: saved,
+                after: " in interest."
+            }
+        } else {
+            # Too small to bring the last payment a month earlier (e.g. 0.01).
+            saving = {
+                before: "Your extra payments save ",
+                amount: saved,
+                after: " in interest, but the loan is still paid off in the same month."
+            }
         }
     }
 

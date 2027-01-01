@@ -86,8 +86,8 @@ class WebHostTest(unittest.TestCase):
         result = app.calculate("mortgage", *app.default_inputs("mortgage"))
         result["answer_payment"] = {"before": "<script>", "amount": 1, "after": "&"}
         rendered = web_render.render_result("mortgage", result)
-        self.assertNotIn("<script>", rendered)
-        self.assertIn("&lt;script&gt;<strong>$0.01</strong>&amp;", rendered)
+        self.assertNotIn("<script>", rendered["answer"] + rendered["details"])
+        self.assertIn("&lt;script&gt;<strong>$0.01</strong>&amp;", rendered["answer"])
 
     def test_the_mortgage_page_arrives_with_its_answer(self):
         page = build_web.render_page(os.path.join(WEB_DIR, "pages", "mortgage.html"), "mortgage")
@@ -95,6 +95,9 @@ class WebHostTest(unittest.TestCase):
         self.assertIn("Your monthly payment is <strong>$2,022.62</strong>.", page)
         self.assertIn('value="400,000.00"', page)
         self.assertEqual(page.count("class=\"ad-slot"), 2)
+        # On a phone the answer comes before the form, so it's on the first screen.
+        self.assertLess(page.index("Your monthly payment is"), page.index("<form"))
+        self.assertLess(page.index("<form"), page.index("<svg"))
 
     def test_the_js_checker_catches_arithmetic(self):
         self.assertIn("*", strip_js("const x = a * b;"))

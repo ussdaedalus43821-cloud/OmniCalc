@@ -54,6 +54,7 @@ NOVA_FILES = ["novalang.py", "tools/nova-typecheck.py", "tools/nova_ast.py", "to
 PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
 PAGE_FILES = ["test.html", "site.css", "engine/engine-core.js", "engine/worker.js", "engine/client.js", "engine/page.js"]
 FORM_MARK = "<!-- omnicalc:form -->"
+ANSWER_MARK = "<!-- omnicalc:answer -->"
 RESULT_MARK = "<!-- omnicalc:result -->"
 
 
@@ -68,12 +69,14 @@ def render_page(template_path, screen_key):
     engine (app.calculate on the desktop's example inputs)."""
     with open(template_path, encoding="utf-8") as handle:
         template = handle.read()
-    for mark in (FORM_MARK, RESULT_MARK):
+    for mark in (FORM_MARK, ANSWER_MARK, RESULT_MARK):
         if template.count(mark) != 1:
             raise SystemExit("{} needs exactly one {}".format(template_path, mark))
     result = app.calculate(screen_key, *app.default_inputs(screen_key))
+    rendered = web_render.render_result(screen_key, result)
     page = template.replace(FORM_MARK, web_render.render_form(screen_key))
-    return page.replace(RESULT_MARK, web_render.render_result(screen_key, result))
+    page = page.replace(ANSWER_MARK, rendered["answer"])
+    return page.replace(RESULT_MARK, rendered["details"])
 
 
 def bundle_paths():

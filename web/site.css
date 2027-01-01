@@ -6,7 +6,7 @@
   --panel: #f6f7f9;
   --accent: #1f5fbf;
   --lower: #1f5fbf;
-  --upper: #f08c2e;
+  --upper: #c8620a;
   --error: #b3261e;
 }
 * { box-sizing: border-box; }
@@ -15,10 +15,16 @@ a { color: var(--accent); }
 .site-header { display: flex; align-items: baseline; gap: 0.75rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); }
 .brand { font-weight: 700; font-size: 1.15rem; text-decoration: none; color: var(--ink); }
 .tagline { color: var(--muted); font-size: 0.9rem; }
-.calculator { max-width: 72rem; margin: 0 auto; padding: 1rem; }
-h1 { font-size: 1.6rem; margin: 0.25rem 0 0.5rem; }
-.intro { color: var(--muted); margin: 0 0 1rem; }
-.layout { display: grid; gap: 1.25rem; }
+.calculator { max-width: 72rem; margin: 0 auto; padding: 0.75rem 1rem 1rem; }
+h1 { font-size: 1.4rem; margin: 0 0 0.5rem; }
+.intro { color: var(--muted); margin: 1.5rem 0 0; }
+/* Phone: the answer, then the form, then the details. minmax(0, 1fr) and
+   min-width: 0 let a wide table scroll inside its box instead of widening
+   the page. */
+.layout { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); grid-template-areas: "answer" "inputs" "results"; }
+#answer { grid-area: answer; min-width: 0; }
+.inputs { grid-area: inputs; min-width: 0; }
+.results { grid-area: results; min-width: 0; }
 .inputs { background: var(--panel); border: 1px solid var(--line); border-radius: 0.75rem; padding: 1rem; align-self: start; }
 .inputs label { display: block; font-weight: 600; margin: 0.75rem 0 0.25rem; }
 .inputs label:first-child { margin-top: 0; }
@@ -28,16 +34,19 @@ h1 { font-size: 1.6rem; margin: 0.25rem 0 0.5rem; }
 .inputs button:disabled { opacity: 0.6; cursor: progress; }
 .engine-status { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0; }
 .error { color: var(--error); font-weight: 600; margin: 0.5rem 0 0; }
-.answer { border-left: 4px solid var(--accent); padding: 0.25rem 0 0.25rem 0.9rem; margin-bottom: 1rem; }
+.answer { border-left: 4px solid var(--accent); padding: 0.25rem 0 0.25rem 0.9rem; }
 .answer p { margin: 0.35rem 0; font-size: 1.15rem; }
 .answer p:first-child { font-size: 1.35rem; }
 .answer strong { white-space: nowrap; }
-.stale .answer, .stale .chart, .stale .facts { opacity: 0.45; }
+.answer.stale, .stale .chart, .stale .facts { opacity: 0.45; }
 .chart { margin: 0 0 1rem; }
 .chart svg { width: 100%; height: auto; display: block; }
 .series-lower { fill: var(--lower); }
 .series-upper { fill: var(--upper); }
-.axis { font-size: 12px; fill: var(--muted); }
+/* A white edge on every bar segment keeps the two colors apart. */
+.chart rect { stroke: #fff; stroke-width: 1; }
+/* SVG text scales with the chart: 24 units is about 11-13px on a phone. */
+.axis { font-size: 24px; fill: var(--muted); }
 .chart figcaption { font-size: 0.85rem; color: var(--muted); margin-top: 0.25rem; }
 .key { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; vertical-align: -0.1rem; margin: 0 0.3rem 0 0.2rem; }
 .key-lower { background: var(--lower); }
@@ -47,9 +56,9 @@ h1 { font-size: 1.6rem; margin: 0.25rem 0 0.5rem; }
 .facts div { background: var(--panel); border-radius: 0.5rem; padding: 0.5rem 0.75rem; }
 .facts dt { font-size: 0.8rem; color: var(--muted); }
 .facts dd { margin: 0; font-weight: 600; }
-details { border-top: 1px solid var(--line); padding: 0.6rem 0; }
+details { border-top: 1px solid var(--line); padding: 0.6rem 0; min-width: 0; }
 summary { cursor: pointer; font-weight: 600; }
-.table-wrap { overflow-x: auto; margin-top: 0.5rem; }
+.table-wrap { overflow-x: auto; max-width: 100%; margin-top: 0.5rem; -webkit-overflow-scrolling: touch; }
 table { border-collapse: collapse; width: 100%; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
 th, td { text-align: right; padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; }
@@ -62,8 +71,12 @@ details ul { margin: 0.5rem 0 0; padding-left: 1.2rem; color: var(--muted); }
 .catalog li { border: 1px solid var(--line); border-radius: 0.75rem; padding: 0.9rem 1rem; margin-bottom: 0.75rem; }
 .catalog a { font-weight: 600; font-size: 1.1rem; }
 .catalog span { display: block; color: var(--muted); }
+@media (min-width: 600px) {
+  .axis { font-size: 14px; }
+}
 @media (min-width: 900px) {
-  .layout { grid-template-columns: 22rem minmax(0, 1fr); }
+  h1 { font-size: 1.6rem; }
+  .layout { grid-template-columns: 22rem minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "inputs answer" "inputs results"; column-gap: 1.25rem; }
   .inputs { position: sticky; top: 1rem; }
   .ad-slot { min-height: 90px; }
 }

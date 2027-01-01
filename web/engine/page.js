@@ -3,7 +3,8 @@
 // The page arrives with the example answer already filled in by the build.
 // This starts the engine in the background, warms up the page's screen, and
 // on Calculate sends the input boxes as typed (in the facade's order) and
-// puts the returned HTML in place. The HTML comes from src/host/web_render.py,
+// puts the returned HTML in place: the answer at the top (#answer) and the
+// details under the form (#result). The HTML comes from src/host/web_render.py,
 // which escapes everything, so it is safe to insert.
 //
 // Bridge contract: NO arithmetic here (tests/host/web_host_test.py).
@@ -15,6 +16,7 @@
     return;
   }
   const screen = form.dataset.screen;
+  const answerBox = document.getElementById("answer");
   const result = document.getElementById("result");
   const status = form.querySelector(".engine-status");
   const errorBox = form.querySelector(".error");
@@ -38,6 +40,7 @@
     });
 
   form.addEventListener("input", () => {
+    answerBox.classList.add("stale");
     result.classList.add("stale");
   });
 
@@ -49,11 +52,13 @@
     try {
       const answer = await engine.calculate(screen, fields.map((field) => field.value));
       if (answer.ok) {
-        result.innerHTML = answer.html;
+        answerBox.innerHTML = answer.html.answer;
+        result.innerHTML = answer.html.details;
+        answerBox.classList.remove("stale");
         result.classList.remove("stale");
         status.textContent = "Calculated exactly in " + answer.ms + " ms.";
         if (!window.matchMedia("(min-width: 900px)").matches) {
-          result.scrollIntoView({ behavior: "smooth", block: "start" });
+          answerBox.scrollIntoView({ behavior: "smooth", block: "start" });
         }
       } else {
         showError(answer.error.replace("parse: ", ""));
