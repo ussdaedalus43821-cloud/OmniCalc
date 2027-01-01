@@ -34,6 +34,12 @@ INVALID_CASES = [
 ]
 
 
+# A dated investment worth $0: a $100 loss at -100% (Genesis, 2027-01-01).
+ZERO_VALUE_CASES = [
+    ("investments", [[["VTI", "1", "100", "0", "2025-01-02"]], "2025-10-31"]),
+]
+
+
 def canonical(raw):
     """A calculate_json answer without its timing, as sorted-key JSON."""
     answer = json.loads(raw)
@@ -46,6 +52,7 @@ def cases():
     for key, input_sets in SCREEN_INPUTS.items():
         found.extend((key, list(inputs), "bridge_test") for inputs in input_sets)
     found.extend((key, inputs, "invalid") for key, inputs in INVALID_CASES)
+    found.extend((key, inputs, "zero value") for key, inputs in ZERO_VALUE_CASES)
     return found
 
 

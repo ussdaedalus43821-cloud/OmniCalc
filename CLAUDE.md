@@ -463,6 +463,9 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     because a position bought on several dates has no single CAGR; for one lot the two are
     identical under actual/365.
   - The **portfolio** figure is XIRR over every lot, shown only when every lot has a date.
+  - A position or portfolio **worth $0** is a total loss: its annualized return is exactly
+    **-100%**, stated without XIRR (whose flows are then all outlays and have no root), and the
+    allocation weights show as "-" when the whole portfolio is worth $0. (Genesis, 2027-01-01.)
 - **No persistence**, no history, no live prices in M7. Those are M8+ decisions.
 - **Speed:** a 24-lot, 20-position portfolio took 136 ms; after the unchecked cores, Illinois
   XIRR and a **guessed-start XIRR** it's **about 72–85 ms median** in this container. That meets
