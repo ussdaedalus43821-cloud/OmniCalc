@@ -365,7 +365,18 @@ export def significant_text(n, d, digits) {
     let shift = digits - 1 - probe.e
     let m = 0
     if shift >= 0 {
-        m = round_half_up(n * pow(10, shift), d)
+        # take common powers of 10 out first: 1 / 10^3999 needs no 10^4010
+        let up = shift
+        let down = d
+        while up > 0 and down % 10 == 0 {
+            let k = 1
+            while k * 2 <= up and down % pow(10, k * 2) == 0 {
+                k = k * 2
+            }
+            up = up - k
+            down = down // pow(10, k)
+        }
+        m = round_half_up(n * pow(10, up), down)
     } else {
         m = round_half_up(n, d * pow(10, 0 - shift))
     }

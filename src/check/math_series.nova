@@ -20,9 +20,9 @@ import "./math_format.nova" as fmt
 
 let LEVELS = [40, 80, 160, 320, 640]
 let MAX_EXP = 5000
-# above 10^1000 (e^2303): refused, as the calculator refuses it
-let BIG_EXP = 2303
-let BEYOND = "this answer or a step is more than 10^1000, too large for OmniCalc to prove"
+# above 10^1200 (e^2763): refused, as the calculator refuses it
+let BIG_EXP = 2763
+let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
 let S = {places: 40, final: false, memo: {}, notes: [], steps: []}
 
 def fail(message) {
@@ -99,10 +99,31 @@ def at_scale(v, s) {
     }
     if s > v.s {
         let k = p10(s - v.s)
-        return fix(v.lo * k, v.hi * k, s)
+        return marked(fix(v.lo * k, v.hi * k, s), known_side(v))
     }
     let k = p10(v.s - s)
-    return fix(v.lo // k, up_div(v.hi, k), s)
+    return marked(fix(v.lo // k, up_div(v.hi, k), s), known_side(v))
+}
+# The side of 0 a fixed-point range is known to be on: from its ends, or
+# carried from where it was made (exp(-10^9) is [0, one unit] and above
+# 0). 0 when unknown.
+def known_side(v) {
+    if v.lo > 0 {
+        return 1
+    }
+    if v.hi < 0 {
+        return -1
+    }
+    if "side" in v {
+        return v.side
+    }
+    return 0
+}
+def marked(v, sd) {
+    if sd != 0 and v.lo <= 0 and v.hi >= 0 {
+        v["side"] = sd
+    }
+    return v
 }
 def plus(a, b) {
     let s = a.s
@@ -111,10 +132,14 @@ def plus(a, b) {
     }
     let x = at_scale(a, s)
     let y = at_scale(b, s)
-    return fix(x.lo + y.lo, x.hi + y.hi, s)
+    let sd = 0
+    if known_side(a) == known_side(b) {
+        sd = known_side(a)
+    }
+    return marked(fix(x.lo + y.lo, x.hi + y.hi, s), sd)
 }
 def minus_of(a) {
-    return fix(0 - a.hi, 0 - a.lo, a.s)
+    return marked(fix(0 - a.hi, 0 - a.lo, a.s), 0 - known_side(a))
 }
 def less(a, b) {
     return plus(a, minus_of(b))
@@ -132,6 +157,14 @@ def low_high(list) {
     }
     return [lo, hi]
 }
+# Digits above the point (negative for a small value).
+def magnitude(v) {
+    let top = abs(v.lo)
+    if abs(v.hi) > top {
+        top = abs(v.hi)
+    }
+    return digits_of(top) - v.s
+}
 def times(a, b) {
     let s = a.s
     if b.s > s {
@@ -139,7 +172,7 @@ def times(a, b) {
     }
     let lh = low_high([a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi])
     let k = p10(a.s + b.s - s)
-    return fix(lh[0] // k, up_div(lh[1], k), s)
+    return marked(fix(lh[0] // k, up_div(lh[1], k), s), known_side(a) * known_side(b))
 }
 def side(a) {
     if a.lo > 0 {
@@ -178,7 +211,7 @@ def over(a, b) {
             append(highs, up_div(x * k, y))
         }
     }
-    return fix(low_high(lows)[0], low_high(highs)[1], s)
+    return marked(fix(low_high(lows)[0], low_high(highs)[1], s), known_side(a) * known_side(b))
 }
 def whole(k) {
     return fix(k * p10(work()), k * p10(work()), work())
@@ -289,8 +322,8 @@ def ln_fix(v) {
 # 1 / exp(-y), at enough places for the small answer.
 def exp_at(y, s) {
     if y < 0 - MAX_EXP * p10(s) {
-        # below e^-5000: between 0 and a unit of the last place
-        return fix(0, 1, work())
+        # below e^-5000: between 0 and a unit of the last place, above 0
+        return marked(fix(0, 1, work()), 1)
     }
     if y >= BIG_EXP * p10(s) {
         fail(BEYOND)
@@ -314,7 +347,7 @@ def exp_at(y, s) {
 }
 
 def exp_fix(v) {
-    return joined(exp_at(v.lo, v.s), exp_at(v.hi, v.s))
+    return marked(joined(exp_at(v.lo, v.s), exp_at(v.hi, v.s)), 1)
 }
 
 # ================================================================ sin, cos, atan
@@ -390,7 +423,13 @@ def sin_cos_fix(v) {
         sv = ns
         cv = nc
     }
-    return [spread(sv, mw[1]), spread(cv, mw[1])]
+    # cos near 1 at the usual places, as the calculator keeps it (extra
+    # places would show digits of 1 - cos(10^-650) the others can't)
+    let cos_out = spread(cv, mw[1])
+    if cos_out.s > work() {
+        cos_out = at_scale(cos_out, work())
+    }
+    return [spread(sv, mw[1]), cos_out]
 }
 
 # atan of an exact |y| <= 0.34 by its alternating series.
@@ -548,7 +587,7 @@ def exp_of(v) {
         let s = work() + digits_of(v.b) + 2
         let lo = exp_at(v.a * p10(s) // v.b, s)
         let hi = exp_at(up_div(v.a * p10(s), v.b), s)
-        return joined(lo, hi)
+        return marked(joined(lo, hi), 1)
     }
     return exp_fix(v)
 }
@@ -695,8 +734,9 @@ def trans(name, vals, angle) {
         }
         return over(sh, over(plus(exp_fix(x), exp_fix(minus_of(x))), whole(2)))
     }
-    if name == "tanh" and (x.lo >= BIG_EXP * p10(x.s) or x.hi <= 0 - BIG_EXP * p10(x.s)) {
-        # 1 - |tanh x| < 10^-2000: within a unit of 1 at work() places
+    let far = (work() * 11513) // 10000 + 2
+    if name == "tanh" and (x.lo >= far * p10(x.s) or x.hi <= 0 - far * p10(x.s)) {
+        # 1 - |tanh x| < 2 e^(-2|x|): under a unit of 1 at work() places
         let t = work()
         if x.lo > 0 {
             return fix(p10(t) - 1, p10(t), t)
@@ -737,8 +777,19 @@ def trans(name, vals, angle) {
 }
 
 def floor_fix(v, what) {
+    let top = abs(v.lo)
+    if abs(v.hi) > top {
+        top = abs(v.hi)
+    }
+    if digits_of(top) - v.s > 600 {
+        fail("floor of a value above 10^600 that isn't exact")
+    }
     let a = v.lo // p10(v.s)
     let b = v.hi // p10(v.s)
+    if known_side(v) < 0 and v.hi == 0 {
+        # below 0, however little: the floor is at most -1
+        b = -1
+    }
     if a == b {
         return rat(a, 1)
     }
@@ -792,6 +843,16 @@ def other(name, vals) {
         let out = sci_call(name, vals)
         if "kind" in out {
             return out
+        }
+    }
+    if name == "sqrt" or name == "root" {
+        let k = 2
+        if name == "root" {
+            k = vals[1].a
+        }
+        let moved = small_root(vals[0], k)
+        if "kind" in moved {
+            return moved
         }
     }
     let x = as_fix(vals[0])
@@ -855,16 +916,56 @@ def other(name, vals) {
     return sci_call(name, wholes)
 }
 
+# True when x^(n/d) for a whole x >= 1 has under 4,000 digits, NovaLang's
+# integer limit: n log10(x) < 4000 d (10^3999 fits, 10^4000 doesn't).
+def power_fits(x, n, d) {
+    if x <= 1 or n == 0 {
+        return true
+    }
+    let digits = digits_of(x)
+    if (digits - 1) * n >= 4000 * d {
+        return false
+    }
+    if digits * n < 4000 * d {
+        return true
+    }
+    let lead = x
+    let cut = 0
+    if digits > 15 {
+        lead = x // p10(digits - 15) + 1
+        cut = digits - 15
+    }
+    return n * (log10(lead) + cut) < 3999.9 * d
+}
+
 def fits_power(base, ex) {
     if abs(ex.a) > 4096 * ex.b {
         return false
     }
-    return (digits_of(base.a) + digits_of(base.b) - 2) * abs(ex.a) <= 3800 * ex.b
+    return power_fits(abs(base.a), abs(ex.a), ex.b) and power_fits(base.b, abs(ex.a), ex.b)
 }
 
 # The calculator's power rules, its own way: whole exponents up to 64 by
 # repeated multiplication, others by exp(y ln |x|); a base that is zero to
 # every digit, to a positive power, is bounded by top^y around 0.
+# root(x, k) of an exact x below 10^-600, worked as root(x 10^(k j), k)
+# at j more places, which is the same fixed-point number (no 10^-3999
+# written out to a whole scale first). {} otherwise.
+def small_root(v, k) {
+    if not is_rat(v) or v.a <= 0 or k < 2 or digits_of(v.b) - digits_of(v.a) < 600 {
+        return {}
+    }
+    let j = (digits_of(v.b) - digits_of(v.a)) // k
+    let near = rat(v.a * p10(k * j), v.b)
+    let r = {}
+    if k == 2 {
+        r = sqrt_fix(as_fix(near))
+    } else {
+        r = as_fix(raise(near, rat(1, k)))
+    }
+    return fix(r.lo, r.hi, r.s + j)
+}
+
 def raise(base, ex) {
     if is_rat(base) and is_rat(ex) and fits_power(base, ex) {
         let s = {kind: "float"}
@@ -878,6 +979,12 @@ def raise(base, ex) {
         }
         if s.kind == "exact" {
             return rat(s.num, s.den)
+        }
+    }
+    if is_rat(ex) and ex.a == 1 and ex.b >= 2 {
+        let moved = small_root(base, ex.b)
+        if "kind" in moved {
+            return moved
         }
     }
     let whole_power = is_rat(ex) and ex.b == 1
@@ -967,7 +1074,7 @@ def result_node(v, label, children_stepped) {
         if abs(v.hi) > top {
             top = abs(v.hi)
         }
-        if digits_of(top) - v.s > 1000 {
+        if digits_of(top) - v.s > 1200 {
             fail(BEYOND)
         }
     }
@@ -1069,10 +1176,17 @@ def node_value(tree, angle) {
     } else if tree.op == "-" {
         v = less(as_fix(a), as_fix(b))
     } else if tree.op == "*" {
+        # past 10^1200: refused before it is worked (it would overflow)
+        if magnitude(as_fix(a)) + magnitude(as_fix(b)) > 1202 {
+            fail(BEYOND)
+        }
         v = times(as_fix(a), as_fix(b))
     } else {
         if is_rat(b) and b.a == 0 {
             fail("division by zero")
+        }
+        if side(as_fix(b)) != 0 and magnitude(as_fix(a)) - magnitude(as_fix(b)) > 1202 {
+            fail(BEYOND)
         }
         v = over(as_fix(a), as_fix(b))
     }
@@ -1085,7 +1199,7 @@ def reported(v) {
     }
     let d = p10(v.s)
     let ok = fmt.decided(v.lo, v.hi, d)
-    if not ok and S.final and v.lo <= 0 and v.hi >= 0 {
+    if not ok and S.final and fmt.within_zero_note(v.lo, v.hi, d) {
         ok = true
     }
     return {value: {ends: [v.lo, v.hi, d]}, ok: ok}

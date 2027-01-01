@@ -1,5 +1,5 @@
 # module: math_check
-# expect: 16
+# expect: 17
 #
 # The Math screen's self-check: the calculator's proved answer against two
 # more proofs with none of its code, each method broken in turn, a shown
@@ -68,5 +68,13 @@ t.check("the work's title changed: outvoted", sc.verify("math", example, retitle
 # random expressions: asin of a small number (1 - x^2 once lost its x^2)
 let small_asin = run(typed("asin(exp((28/8 - 14.580)))", "rad", "", "m", "ft"), [])
 t.check("asin of a small value: verified, 0.0000154176130125", [small_asin.status, small_asin.answer.result], ["verified", "0.0000154176130125"])
+
+# ---- Genesis, PR 24 third round: all verified, a 0 always with its note
+let third = []
+for e in ["1 - cos(1/10^700)", "tan(1/10^700) - sin(1/10^700)", "root(10^-3999, 3)", "root(10^-3999, 2)", "ceil((18! ^ sinh(-19))) + 12", "floor(-2^-10000)", "exp(2303)/exp(2303)", "tanh(2302.5)", "sin(pi + 1/10^660)", "floor(exp(2302))"] {
+    let r = run(typed(e, "rad", "", "m", "ft"), [])
+    append(third, [r.status, r.answer.result == "0" and not ("zero to at least 640" in r.answer.proof)])
+}
+t.check("Genesis's third-round cases: all verified, no 0 without its note", third, [["verified", false], ["verified", false], ["verified", false], ["verified", false], ["verified", false], ["verified", false], ["verified", false], ["verified", false], ["verified", false], ["verified", false]])
 
 t.finish()

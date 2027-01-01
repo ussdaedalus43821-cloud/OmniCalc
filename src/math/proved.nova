@@ -28,11 +28,12 @@ import "./scientific.nova" as sci
 let LEVELS = [40, 80, 160, 320, 640]
 let DIGITS = 12
 let MAX_EXP = 5000
-# Values above 10^1000 (e^2303 is 1.19e1000) aren't worked as ranges: their
+# Values above 10^1200 (e^2763 is 9.1e1199) aren't worked as ranges: their
 # digits would run past the 4,000-digit integers at 640 places. All three
 # methods refuse them the same way.
-let BIG_EXP = 2303
-let BEYOND = "this answer or a step is more than 10^1000, too large for OmniCalc to prove"
+let BIG_EXP = 2763
+let BIG_WHOLE = "floor, ceil, round and mod of a value above 10^600 that isn't exact can't be proved"
+let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
 let MAX_STEPS = 60
 let CTX = {places: 40, final: false, notes: [], steps: [], cache: {}}
 
@@ -72,7 +73,19 @@ def from_exact(v, p) {
     if v.num != 0 and short > 0 {
         q = p + short + 1
     }
-    return {kind: "range", lo: v.num * ten(q) // v.den, hi: ceil_div(v.num * ten(q), v.den), p: q}
+    # cancel the 10s that the denominator ends in against 10^q first
+    # (10^-3999 at 4,056 places needs no 10^4056)
+    let top = q
+    let bottom = v.den
+    while top > 0 and bottom % 10 == 0 {
+        let k = 1
+        while k * 2 <= top and bottom % ten(k * 2) == 0 {
+            k = k * 2
+        }
+        top = top - k
+        bottom = bottom // ten(k)
+    }
+    return {kind: "range", lo: v.num * ten(top) // bottom, hi: ceil_div(v.num * ten(top), bottom), p: q}
 }
 
 def as_range(v, p) {
@@ -88,10 +101,33 @@ def rescale(r, p) {
     }
     if p > r.p {
         let s = ten(p - r.p)
-        return {kind: "range", lo: r.lo * s, hi: r.hi * s, p: p}
+        return signed({kind: "range", lo: r.lo * s, hi: r.hi * s, p: p}, known(r))
     }
     let s = ten(r.p - p)
-    return {kind: "range", lo: r.lo // s, hi: ceil_div(r.hi, s), p: p}
+    return signed({kind: "range", lo: r.lo // s, hi: ceil_div(r.hi, s), p: p}, known(r))
+}
+
+# The sign a range is known to have: from its ends, or carried from where
+# it was made (exp(-10^9) is a range [0, 10^-places] that is above 0).
+# 0 when unknown.
+def known(r) {
+    if r.lo > 0 {
+        return 1
+    }
+    if r.hi < 0 {
+        return -1
+    }
+    if "sign" in r {
+        return r.sign
+    }
+    return 0
+}
+
+def signed(r, sgn) {
+    if sgn != 0 and r.lo <= 0 and r.hi >= 0 {
+        r["sign"] = sgn
+    }
+    return r
 }
 
 def make(lo, hi, p) {
@@ -121,11 +157,15 @@ def radd(a, b) {
     }
     let x = rescale(a, p)
     let y = rescale(b, p)
-    return make(x.lo + y.lo, x.hi + y.hi, p)
+    let same = 0
+    if known(a) == known(b) {
+        same = known(a)
+    }
+    return signed(make(x.lo + y.lo, x.hi + y.hi, p), same)
 }
 
 def rneg(a) {
-    return make(0 - a.hi, 0 - a.lo, a.p)
+    return signed(make(0 - a.hi, 0 - a.lo, a.p), 0 - known(a))
 }
 
 def rsub(a, b) {
@@ -146,6 +186,11 @@ def extremes(products) {
     return [lo, hi]
 }
 
+# Digits above the decimal point (negative for a small value).
+def rmag(r) {
+    return rsize(r) - r.p
+}
+
 def rmul(a, b) {
     let p = a.p
     if b.p > p {
@@ -154,7 +199,7 @@ def rmul(a, b) {
     let e = extremes([a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi])
     # the products are at scale a.p + b.p
     let s = ten(a.p + b.p - p)
-    return make(e[0] // s, ceil_div(e[1], s), p)
+    return signed(make(e[0] // s, ceil_div(e[1], s), p), known(a) * known(b))
 }
 
 # 1 when wholly above 0, -1 when wholly below, 0 when it holds 0.
@@ -198,7 +243,7 @@ def rdiv(a, b) {
             append(highs, ceil_div(x * s, y))
         }
     }
-    return make(extremes(lows)[0], extremes(highs)[1], p)
+    return signed(make(extremes(lows)[0], extremes(highs)[1], p), known(a) * known(b))
 }
 
 def rscale_int(r, k) {
@@ -351,8 +396,8 @@ def exp_point_at(n_, d_, extra) {
     let whole = n_ // d_
     if whole < 0 - MAX_EXP {
         # below e^-5000 (about 10^-2171): proved to lie between 0 and
-        # 10^-places, which is all any shown digit needs
-        return make(0, 1, working())
+        # 10^-places, which is all any shown digit needs, and above 0
+        return signed(make(0, 1, working()), 1)
     }
     if whole >= BIG_EXP {
         fail(BEYOND)
@@ -378,7 +423,7 @@ def exp_range(r) {
     if high.p > p {
         p = high.p
     }
-    return make(rescale(low, p).lo, rescale(high, p).hi, p)
+    return signed(make(rescale(low, p).lo, rescale(high, p).hi, p), 1)
 }
 
 # x <= y for an exact x = a / b against a range's upper end, etc.
@@ -528,6 +573,13 @@ def sin_cos_point(n_, d_) {
         let scale = ten(half_pi.p)
         k = (2 * n_ * scale + d_ * hp) // (2 * d_ * hp)
     }
+    if k == 0 {
+        # |x| under pi/4: the series straight from the exact x (a tiny x's
+        # 10^-700 stays a small fraction, not 1,400-digit products)
+        # cos near 1 needs only the usual places (extra ones would let
+        # 1 - cos(10^-650) show digits the checks can't match)
+        return [sin_small(n_, d_, q), cos_small(n_, d_, working() + 4)]
+    }
     # t = x - k pi / 2, a range; evaluate at its middle, widen by its width
     let pi_q = pi_range(q + size(abs(k)) + 2)
     let x_range = from_exact({num: n_, den: d_}, pi_q.p)
@@ -637,7 +689,12 @@ def one_range(p) {
 
 def to_radians(r, options) {
     if options.angle == "deg" {
-        return rdiv(rmul(r, pi_range(working() + size(r.hi) - r.p + 4)), from_exact({num: 180, den: 1}, working()))
+        # pi to enough places for a big angle (and never fewer than usual)
+        let more = size(r.hi) - r.p
+        if more < 0 {
+            more = 0
+        }
+        return rdiv(rmul(r, pi_range(working() + more + 4)), from_exact({num: 180, den: 1}, working()))
     }
     return r
 }
@@ -884,8 +941,10 @@ def transcendental(name, vals, options) {
         let down = exp_range(rneg(x))
         return rdiv(sh, rdiv(radd(up, down), from_exact({num: 2, den: 1}, up.p)))
     }
-    if name == "tanh" and (x.lo >= BIG_EXP * ten(x.p) or x.hi <= 0 - BIG_EXP * ten(x.p)) {
-        # 1 - |tanh x| = 2 / (e^(2|x|) + 1) < 10^-2000: within a unit of 1
+    let far = (working() * 11513) // 10000 + 2
+    if name == "tanh" and (x.lo >= far * ten(x.p) or x.hi <= 0 - far * ten(x.p)) {
+        # 1 - |tanh x| = 2 / (e^(2|x|) + 1) < 2 e^(-2|x|), under a unit of
+        # the last place once |x| > (places ln 10 + ln 2) / 2
         let w = working()
         if x.lo > 0 {
             return make(ten(w) - 1, ten(w), w)
@@ -928,9 +987,16 @@ def transcendental(name, vals, options) {
 
 # ================================================================ whole-number functions on ranges
 def floor_of(r, what) {
+    if rsize(r) - r.p > 600 {
+        fail(BIG_WHOLE)
+    }
     let s = ten(r.p)
     let a = r.lo // s
     let b = r.hi // s
+    if known(r) < 0 and r.hi == 0 {
+        # below 0, however little: the floor is at most -1
+        b = -1
+    }
     if a == b {
         return sci.exact(a, 1)
     }
@@ -944,6 +1010,15 @@ def floor_of(r, what) {
 
 def range_call(name, vals, options) {
     let p = working()
+    let v0 = vals[0]
+    if name == "sqrt" and v0.kind == "exact" and v0.num > 0 and size(v0.den) - size(v0.num) >= 600 {
+        # sqrt(x) for an exact x below 10^-600: x = y 10^-2j with y near 1,
+        # so sqrt(x) = sqrt(y) at j more places (sqrt(10^-3999) without
+        # 10^-3999 written out to its own 4,000 places first)
+        let j = (size(v0.den) - size(v0.num)) // 2
+        let r = sqrt_range(as_range(sci.exact(v0.num * ten(2 * j), v0.den), p))
+        return make(r.lo, r.hi, r.p + j)
+    }
     let a = as_range(vals[0], p)
     if name == "sqrt" {
         return sqrt_range(a)
@@ -1291,6 +1366,28 @@ def operand_text(tree, n, d) {
 let SYMBOLS = {"+": "+", "-": "−", "*": "×", "/": "÷", "^": "^"}
 let ZERO_NOTE = "zero to at least 640 decimal places"
 
+# True when x^(n/d) for a whole x >= 1 has under 4,000 digits, NovaLang's
+# integer limit: n log10(x) < 4000 d (10^3999 fits, 10^4000 doesn't).
+def power_fits(x, n, d) {
+    if x <= 1 or n == 0 {
+        return true
+    }
+    let digits = size(x)
+    if (digits - 1) * n >= 4000 * d {
+        return false
+    }
+    if digits * n < 4000 * d {
+        return true
+    }
+    let lead = x
+    let cut = 0
+    if digits > 15 {
+        lead = x // ten(digits - 15) + 1
+        cut = digits - 15
+    }
+    return n * (log10(lead) + cut) < 3999.9 * d
+}
+
 def exact_fits_power(base, exponent) {
     # an exact power that would pass NovaLang's 4,000-digit limit is worked
     # as a range (10^-3000 and 100^1500 stay exact; methods 2 and 3 of the
@@ -1298,7 +1395,7 @@ def exact_fits_power(base, exponent) {
     if abs(exponent.num) > 4096 * exponent.den {
         return false
     }
-    return (size(base.num) + size(base.den) - 2) * abs(exponent.num) <= 3800 * exponent.den
+    return power_fits(abs(base.num), abs(exponent.num), exponent.den) and power_fits(base.den, abs(exponent.num), exponent.den)
 }
 
 def node(v, ref, stepped) {
@@ -1317,7 +1414,7 @@ def exact_leaf(v, tree) {
 
 # A node from its value, label and whether any operand was a step.
 def result_node(v, label, children_stepped) {
-    if is_range(v) and rsize(v) - v.p > 1000 {
+    if is_range(v) and rsize(v) - v.p > 1200 {
         fail(BEYOND)
     }
     if is_range(v) or children_stepped {
@@ -1469,10 +1566,18 @@ def eval_node(tree, options) {
     } else if tree.op == "-" {
         v = rsub(x, y)
     } else if tree.op == "*" {
+        # a product or quotient past 10^1200 is refused before it is worked
+        # (its digits would overflow first)
+        if rmag(x) + rmag(y) > 1202 {
+            fail(BEYOND)
+        }
         v = rmul(x, y)
     } else {
         if b.kind == "exact" and b.num == 0 {
             fail("division by zero")
+        }
+        if rsign(y) != 0 and rmag(x) - rmag(y) > 1202 {
+            fail(BEYOND)
         }
         v = rdiv(x, y)
     }
@@ -1488,7 +1593,10 @@ def range_text(r) {
     }
     let lo_text = signed_text(r.lo, s)
     let hi_text = signed_text(r.hi, s)
-    return {decided: lo_text == hi_text, zero: false, text: lo_text}
+    # not settled but within 10^-640 of 0: the last level shows 0 with the
+    # note, which is true of it (sin(pi + 10^-660))
+    let near = abs(r.lo) * ten(640) < s and abs(r.hi) * ten(640) < s
+    return {decided: lo_text == hi_text, zero: lo_text != hi_text and near, text: lo_text}
 }
 
 def signed_text(n, d) {

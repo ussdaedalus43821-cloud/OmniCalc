@@ -24,9 +24,9 @@ import "./math_format.nova" as fmt
 
 let LEVELS = [40, 80, 160, 320, 640]
 let MAX_EXP = 5000
-# above 10^1000 (e^2303): refused, as the calculator refuses it
-let BIG_EXP = 2303
-let BEYOND = "this answer or a step is more than 10^1000, too large for OmniCalc to prove"
+# above 10^1200 (e^2763): refused, as the calculator refuses it
+let BIG_EXP = 2763
+let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
 let STATE = {digits: 40, final: false, cache: {}, notes: [], steps: []}
 
 def fail(message) {
@@ -112,17 +112,43 @@ def iv(v) {
 def wrap(r) {
     return {kind: "iv", lo: r.lo, hi: r.hi, e: r.e}
 }
+# The sign an interval is known to have: from its ends, or carried from
+# where it was made (exp(-10^9) is [0, 10^-digits] and above 0). 0 when
+# unknown.
+def sign_of(v) {
+    if v.lo > 0 {
+        return 1
+    }
+    if v.hi < 0 {
+        return -1
+    }
+    if "sign" in v {
+        return v.sign
+    }
+    return 0
+}
+def with_sign(v, sgn) {
+    if sgn != 0 and v.lo <= 0 and v.hi >= 0 {
+        v["sign"] = sgn
+    }
+    return v
+}
+
 def vadd(a, b) {
-    return wrap(pw.add(a, b, places()))
+    let same = 0
+    if sign_of(a) == sign_of(b) {
+        same = sign_of(a)
+    }
+    return with_sign(wrap(pw.add(a, b, places())), same)
 }
 def vsub(a, b) {
     return wrap(pw.sub(a, b, places()))
 }
 def vmul(a, b) {
-    return wrap(pw.mul(a, b, places()))
+    return with_sign(wrap(pw.mul(a, b, places())), sign_of(a) * sign_of(b))
 }
 def vneg(a) {
-    return wrap(pw.negated(a))
+    return with_sign(wrap(pw.negated(a)), 0 - sign_of(a))
 }
 def vdiv(a, b) {
     if pw.sign(b) == 0 {
@@ -131,7 +157,7 @@ def vdiv(a, b) {
         }
         undecided("divisor")
     }
-    return wrap(pw.mul(a, pw.reciprocal(b, places()), places()))
+    return with_sign(wrap(pw.mul(a, pw.reciprocal(b, places()), places())), sign_of(a) * sign_of(b))
 }
 def vint(k) {
     return {kind: "iv", lo: k, hi: k, e: 0}
@@ -259,8 +285,8 @@ def two_to(k) {
 def exp_at(a, b) {
     let whole = a // b
     if whole < 0 - MAX_EXP {
-        # below e^-5000: between 0 and a unit of the last place
-        return from_fixed(0, 1, places())
+        # below e^-5000: between 0 and a unit of the last place, above 0
+        return with_sign(from_fixed(0, 1, places()), 1)
     }
     if whole >= BIG_EXP {
         fail(BEYOND)
@@ -287,7 +313,7 @@ def exp_iv(x) {
     let e_ = ends(x)
     let low = exp_at(e_[0], e_[2])
     let high = exp_at(e_[1], e_[2])
-    return hull(low, high)
+    return with_sign(hull(low, high), 1)
 }
 
 # The smallest interval holding a's lower end and b's upper end.
@@ -766,8 +792,9 @@ def call_trans(name, vals, angle) {
     }
     if name == "tanh" {
         let xe = ends(x)
-        if xe[0] >= BIG_EXP * xe[2] or xe[1] <= 0 - BIG_EXP * xe[2] {
-            # 1 - |tanh x| < 10^-2000: within a unit of the last place of 1
+        let far = (places() * 11513) // 10000 + 2
+        if xe[0] >= far * xe[2] or xe[1] <= 0 - far * xe[2] {
+            # 1 - |tanh x| < 2 e^(-2|x|): under a unit of the last place of 1
             let one = ten(places())
             if xe[0] > 0 {
                 return from_fixed(one - 1, one, places())
@@ -812,8 +839,19 @@ def call_trans(name, vals, angle) {
 # value is a whole number to every digit and is taken as it.
 def floor_iv(x, what) {
     let e_ = ends(x)
+    let top = abs(e_[0])
+    if abs(e_[1]) > top {
+        top = abs(e_[1])
+    }
+    if top > 0 and size(top) - size(e_[2]) >= 600 {
+        fail("floor of a value above 10^600 that isn't exact")
+    }
     let a = e_[0] // e_[2]
     let b = e_[1] // e_[2]
+    if sign_of(x) < 0 and e_[1] == 0 {
+        # below 0, however little: the floor is at most -1
+        b = -1
+    }
     if a == b {
         return q(a, 1)
     }
@@ -858,6 +896,25 @@ def whole_of(v, what) {
     return f
 }
 
+# The k-th root of an exact x below 10^-600: x = y 10^(-k j) with y near 1,
+# so root(x) = root(y) 10^-j, the shift free in an interval's exponent
+# (root(10^-3999, 2) without writing 10^-3999 out to 664 digits). {} when
+# x isn't that small.
+def tiny_root(v, k) {
+    if not is_q(v) or v.n <= 0 or k < 2 or size(v.d) - size(v.n) < 600 {
+        return {}
+    }
+    let j = (size(v.d) - size(v.n)) // k
+    let y = q(v.n * ten(k * j), v.d)
+    let r = {}
+    if k == 2 {
+        r = sqrt_iv(iv(y))
+    } else {
+        r = iv(power_of(y, q(1, k)))
+    }
+    return {kind: "iv", lo: r.lo, hi: r.hi, e: r.e - j}
+}
+
 def call_other(name, vals) {
     let any_iv = false
     for v in vals {
@@ -869,6 +926,16 @@ def call_other(name, vals) {
         let out = exact_call(name, vals)
         if "kind" in out {
             return out
+        }
+    }
+    if name == "sqrt" or name == "root" {
+        let k = 2
+        if name == "root" {
+            k = vals[1].n
+        }
+        let shifted = tiny_root(vals[0], k)
+        if "kind" in shifted {
+            return shifted
         }
     }
     let a = iv(vals[0])
@@ -932,11 +999,33 @@ def call_other(name, vals) {
     return exact_call(name, whole)
 }
 
+# True when x^(n/d) for a whole x >= 1 has under 4,000 digits, NovaLang's
+# integer limit: n log10(x) < 4000 d (10^3999 fits, 10^4000 doesn't).
+def power_fits(x, n, d) {
+    if x <= 1 or n == 0 {
+        return true
+    }
+    let digits = size(x)
+    if (digits - 1) * n >= 4000 * d {
+        return false
+    }
+    if digits * n < 4000 * d {
+        return true
+    }
+    let lead = x
+    let cut = 0
+    if digits > 15 {
+        lead = x // ten(digits - 15) + 1
+        cut = digits - 15
+    }
+    return n * (log10(lead) + cut) < 3999.9 * d
+}
+
 def fits_power(base, ex) {
     if abs(ex.n) > 4096 * ex.d {
         return false
     }
-    return (size(base.n) + size(base.d) - 2) * abs(ex.n) <= 3800 * ex.d
+    return power_fits(abs(base.n), abs(ex.n), ex.d) and power_fits(base.d, abs(ex.n), ex.d)
 }
 
 def top_end(b) {
@@ -963,6 +1052,12 @@ def power_of(base, ex) {
         }
         if s.kind == "exact" {
             return q(s.num, s.den)
+        }
+    }
+    if is_q(ex) and ex.n == 1 and ex.d >= 2 {
+        let shifted = tiny_root(base, ex.d)
+        if "kind" in shifted {
+            return shifted
         }
     }
     let whole_power = is_q(ex) and ex.d == 1
@@ -1050,7 +1145,7 @@ def result_node(v, label, children_stepped) {
         if abs(v.hi) > top {
             top = abs(v.hi)
         }
-        if top > 0 and size(top) + v.e > 1000 {
+        if top > 0 and size(top) + v.e > 1200 {
             fail(BEYOND)
         }
     }
@@ -1167,7 +1262,7 @@ def reported(v) {
     }
     let e_ = ends(v)
     let ok = fmt.decided(e_[0], e_[1], e_[2])
-    if not ok and STATE.final and e_[0] <= 0 and e_[1] >= 0 {
+    if not ok and STATE.final and fmt.within_zero_note(e_[0], e_[1], e_[2]) {
         ok = true
     }
     return {value: {ends: e_}, ok: ok}

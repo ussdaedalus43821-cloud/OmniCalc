@@ -48,7 +48,18 @@ def twelve(n, d) {
     let shift = DIGITS - 1 - e
     let m = 0
     if shift >= 0 {
-        m = half_up(n * ten(shift), d)
+        # cancel the 10s that d ends in against 10^shift (1 / 10^3999 needs
+        # no 10^4010)
+        let text = str(d)
+        let zeros = 0
+        while zeros < len(text) - 1 and text[len(text) - 1 - zeros] == "0" {
+            zeros = zeros + 1
+        }
+        let k = zeros
+        if shift < k {
+            k = shift
+        }
+        m = half_up(n * ten(shift - k), d // ten(k))
     } else {
         m = half_up(n, d * ten(0 - shift))
     }
@@ -126,6 +137,20 @@ export def exact_text(n, d) {
         return sign + trim_zeros(digits[0:cut] + "." + digits[cut:len(digits)])
     }
     return sign + twelve(a, d)
+}
+
+# True when both ends are within 10^-640 of 0 (or hold 0): what the last
+# level shows as 0 with its note when the digits aren't settled, the same
+# rule the calculator uses.
+export def within_zero_note(lo, hi, d) {
+    if lo <= 0 and hi >= 0 {
+        return true
+    }
+    let top = abs(lo)
+    if abs(hi) > top {
+        top = abs(hi)
+    }
+    return top * ten(640) < d
 }
 
 export def decided(lo, hi, d) {

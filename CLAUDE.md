@@ -581,14 +581,24 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     the answer and every step show the same 12 significant digits at both ends. What 640 places
     can't decide (Sean, 2027-01-01): a value that is zero to every place shows as 0 with the
     note "zero to at least 640 decimal places" (sin(pi)); a whole-number edge under floor,
-    round, mod, ! or gcd is taken as exact, with a note; anything else is an error, never
-    unproved digits (Genesis, PR 24). Tiny values keep their digits: an exact argument goes
+    round, mod, ! or gcd is taken as exact, with a note (unless its known sign settles it);
+    anything else is an error, never unproved digits (Genesis, PR 24). Tiny values keep their digits: an exact argument goes
     straight into its series (sin, tan, atan, asin, sinh, tanh and ln near 1 of 10^-700 show
     1e-700); only a value below 10^-640 that comes out of cancelling (sin(pi - 10^-700),
     exp(10^-700) - 1) shows as 0 with the note. Exact powers stay exact while they fit the
-    4,000-digit integers (10^±3000, 100^1500); a bigger one is worked as a range. A range above
-    10^1000 (exp(2303) and up, 10^3000 × pi) is refused the same way by all three methods, as its
-    digits would run past the integers at 640 places; tanh beyond ±2303 is within a unit of ±1.
+    4,000-digit integers (10^±3999, 100^1500; the display cancels 10s first); a bigger one is
+    worked as a range. sqrt and root of an exact x below 10^-600 take out a power of 10 first.
+    A range above 10^1200 (exp(2763) and up, 10^3000 × pi) is refused the same way by all three
+    methods, and a product or quotient is checked before it is worked, as its digits would run
+    past the integers; tanh past (places ln 10 + ln 2) / 2 is within a unit of ±1. floor, ceil,
+    round and mod of a non-exact value above 10^600 are refused (no method pins its units digit).
+  - **The 0 note** (all three methods, the same rule): at 640 places, a value whose digits
+    aren't settled and whose ends are both within 10^-640 of 0 (or hold 0) shows 0 with "zero to
+    at least 640 decimal places". cos near 1 is kept to the usual places in every method, so
+    1 - cos(10^-650) is such a value everywhere.
+  - **Known signs**: exp's ranges are marked above 0, and the mark follows negation, products,
+    quotients and sums of the same sign, so ceil(2^-10000) = 1 and floor(-exp(-6000)) = -1 even
+    though the value is [0, 10^-places].
   - **The work**: every operation on a non-exact value is a step. Operands that are steps are
     named by number; an exact operand by its value when that shows exactly, else by what was
     typed ("ln(1 + 1 ÷ 10 ^ 640)", not "ln(1)"). Each step's digits are that value's own proved
