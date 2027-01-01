@@ -151,7 +151,11 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   `{ok, result | error, ms}` as JSON.
 - **Bundle:** `python3 tools/build_web.py` writes `web/dist/` (git-ignored) with the engine files
   copied byte for byte and a `manifest.json` of their SHA-256s. `web/engine/engine-core.js`
-  refuses to start if any file is missing, extra or changed. `--pyodide local` (default) serves
+  refuses to start if any file it is given is missing, unlisted or changed, and checks that its
+  Pyodide folder holds only the manifest's files before running any of them. A browser can't
+  list a web folder, so the worker fetches exactly the manifest's files: an unlisted file on the
+  server is never downloaded or run. The parity test passes in everything in the bundle folder,
+  so there an unlisted file stops startup, and it checks all three refusals each run. `--pyodide local` (default) serves
   Pyodide from the build (run `npm ci` in `web/` first); `--pyodide cdn` loads the same release
   from jsDelivr.
 - **Bridge contract, web edition:** `web_bridge.py` does no arithmetic at all, and

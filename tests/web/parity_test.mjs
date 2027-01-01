@@ -8,6 +8,8 @@
 // It boots the built site's engine the way the Web Worker does
 // (web/engine/engine-core.js, with the Pyodide runtime files from the build),
 // then:
+//   0. checks that it refuses a bundle with a file added (one the manifest
+//      doesn't list), missing or changed;
 //   1. checks the pinned versions: Pyodide from web/package.json, NovaLang
 //      from the manifest, both as loaded;
 //   2. runs every reference case (tests/web/make_reference.py) and requires
@@ -50,10 +52,43 @@ if (pyodide.version !== pinned || config.pyodide_version !== pinned) {
   fail("Pyodide " + pyodide.version + " loaded, config says " + config.pyodide_version + ", web/package.json pins " + pinned);
 }
 
-const files = manifest.files.map((entry) => ({
-  path: entry.path,
-  bytes: new Uint8Array(fs.readFileSync(path.join(dist, "bundle", entry.path))),
+function walk(directory, suffix, found = []) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) walk(full, suffix, found);
+    else if (entry.name.endsWith(suffix)) found.push(full);
+  }
+  return found;
+}
+
+// Every file actually in the build's bundle folder, not just the ones the
+// manifest names, so an unlisted file stops startup here (a browser can't
+// list a folder, so it only ever fetches the manifest's files).
+const bundleDir = path.join(dist, "bundle");
+const files = walk(bundleDir, "").sort().map((full) => ({
+  path: path.relative(bundleDir, full).split(path.sep).join("/"),
+  bytes: new Uint8Array(fs.readFileSync(full)),
 }));
+
+// 0. The engine must refuse a bundle with a file added, missing or changed.
+// Each case runs in a fresh Pyodide, so none can leave files behind.
+async function expectRefused(label, filesForCase, message) {
+  const scratch = await loadPyodide({ indexURL: path.join(dist, "pyodide") + path.sep });
+  try {
+    await core.start(scratch, filesForCase, manifest);
+    fail("bundle with " + label + ": the engine started anyway");
+  } catch (error) {
+    if (!error.message.includes(message)) fail("bundle with " + label + ": wrong error: " + error.message);
+  }
+}
+const changed = files.map((file) => file.path === "src/core/money.nova"
+  ? { path: file.path, bytes: new Uint8Array([...file.bytes, 35, 10]) } : file);
+await expectRefused("an unlisted file", [...files, { path: "src/core/extra.nova", bytes: new Uint8Array([35, 10]) }],
+  "unexpected file src/core/extra.nova");
+await expectRefused("a missing file", files.slice(1), "missing file " + files[0].path);
+await expectRefused("a changed file", changed, "src/core/money.nova does not match the manifest");
+console.log("The engine refuses a bundle with a file added, missing or changed");
+
 const engineStart = performance.now();
 const engine = await core.start(pyodide, files, manifest);
 const engineMs = performance.now() - engineStart;
@@ -101,14 +136,6 @@ console.log("Calculate time in Pyodide (example inputs, warm): "
   + Object.entries(timings).map(([screen, ms]) => screen + " " + ms + " ms").join(", "));
 
 // 3. The NovaLang test suite inside Pyodide, judged by tools/run_tests.py's own rules.
-function walk(directory, suffix, found = []) {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-    const full = path.join(directory, entry.name);
-    if (entry.isDirectory()) walk(full, suffix, found);
-    else if (entry.name.endsWith(suffix)) found.push(full);
-  }
-  return found;
-}
 const testFiles = walk(path.join(REPO, "tests"), ".nova").sort();
 const support = [...walk(path.join(REPO, "tests"), ".json"), ...walk(path.join(REPO, "tools"), ".nova"),
   path.join(REPO, "tools", "run_tests.py")];

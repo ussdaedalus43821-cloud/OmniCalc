@@ -10,7 +10,10 @@ Run: python3 -m unittest discover -s tests/host -p "*_test.py" -t .
   regex literals may appear. `+` is allowed because it joins strings; a
   reviewer checks that no `+` adds numbers.
 - tools/build_web.py bundles exactly the desktop's calculation files, byte for
-  byte, with the pinned NovaLang, and pins Pyodide from web/package.json.
+  byte, with the pinned NovaLang, and pins Pyodide from web/package.json. The
+  bundle folder holds the manifest's files and nothing else. (That the engine
+  refuses a bundle with a file added, missing or changed is checked under
+  Pyodide by tests/web/parity_test.mjs.)
 """
 
 import ast
@@ -105,6 +108,9 @@ class WebHostTest(unittest.TestCase):
             manifest, config = build_web.build(out, "cdn")
             paths = [entry["path"] for entry in manifest["files"]]
             self.assertEqual(paths, build_web.bundle_paths())
+            built = sorted(os.path.relpath(os.path.join(directory, name), os.path.join(out, "bundle")).replace(os.sep, "/")
+                           for directory, _, names in os.walk(os.path.join(out, "bundle")) for name in names)
+            self.assertEqual(built, paths, "the bundle folder must hold exactly the manifest's files")
             for directory, _, names in os.walk(os.path.join(REPO_ROOT, "src")):
                 for name in names:
                     if name.endswith(".nova"):

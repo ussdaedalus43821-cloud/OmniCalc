@@ -1,6 +1,12 @@
 // OmniCalc's browser engine, shared by the Web Worker (worker.js) and the
 // Node parity test (tests/web/parity_test.mjs).
 //
+// Where a file comes from: a browser can't list a web folder, so the worker
+// fetches exactly the files manifest.json names and an unlisted file on the
+// server is never downloaded or run. Wherever the bundle folder CAN be listed
+// (tests/web/parity_test.mjs, in CI), every file in it is passed in, and any
+// file the manifest doesn't list stops startup.
+//
 // It puts the desktop app's own files into Pyodide's virtual file system at
 // the same relative paths as in the repo (src/..., vendor/Nova_Lang/...),
 // checks each one against the build manifest's SHA-256 before running any of
@@ -16,15 +22,49 @@
 
   const ROOT = "/omnicalc";
 
-  // The file set must match the manifest exactly: nothing missing, nothing extra.
+  // The file set must match the manifest exactly: nothing extra, nothing missing.
   function checkFileSet(files, manifest) {
     const expected = new Set(manifest.files.map((entry) => entry.path));
-    if (files.length !== expected.size) {
-      throw new Error("engine bundle: expected " + expected.size + " files, got " + files.length);
-    }
+    const given = new Set();
     for (const file of files) {
       if (!expected.has(file.path)) {
         throw new Error("engine bundle: unexpected file " + file.path);
+      }
+      given.add(file.path);
+    }
+    for (const entry of manifest.files) {
+      if (!given.has(entry.path)) {
+        throw new Error("engine bundle: missing file " + entry.path);
+      }
+    }
+    if (files.length !== given.size) {
+      throw new Error("engine bundle: a file was given twice");
+    }
+  }
+
+  // Every file now in the engine's folder, as repo-relative paths.
+  function listEngineFiles(pyodide, directory, found) {
+    for (const name of pyodide.FS.readdir(directory)) {
+      if (name === "." || name === "..") {
+        continue;
+      }
+      const full = directory + "/" + name;
+      if (pyodide.FS.isDir(pyodide.FS.stat(full).mode)) {
+        listEngineFiles(pyodide, full, found);
+      } else {
+        found.push(full.replace(ROOT + "/", ""));
+      }
+    }
+    return found;
+  }
+
+  // After writing and before running anything: the engine's folder must hold
+  // exactly the manifest's files, so nothing unlisted can be imported.
+  function checkEngineFolder(pyodide, manifest) {
+    const expected = new Set(manifest.files.map((entry) => entry.path));
+    for (const path of listEngineFiles(pyodide, ROOT, [])) {
+      if (!expected.has(path)) {
+        throw new Error("engine bundle: unexpected file " + path);
       }
     }
   }
@@ -77,6 +117,7 @@
   function start(pyodide, files, manifest) {
     checkFileSet(files, manifest);
     writeFiles(pyodide, files);
+    checkEngineFolder(pyodide, manifest);
     verifyHashes(pyodide, manifest);
     pyodide.runPython("import sys\nif " + JSON.stringify(ROOT) + " not in sys.path: sys.path.insert(0, " + JSON.stringify(ROOT) + ")");
     const bridge = pyodide.pyimport("src.host.web_bridge");
