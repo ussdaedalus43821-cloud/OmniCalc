@@ -153,6 +153,15 @@ class WebHostTest(unittest.TestCase):
             for name in build_web.PAGE_FILES + ["index.html"] + list(web_render.PAGES.values()):
                 self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
             self.assertEqual(config["pages"], web_render.PAGES)
+            self.assertTrue(os.path.isfile(os.path.join(out, ".nojekyll")), "GitHub Pages would drop __init__.py without it")
+
+    def test_pages_workflow_publishes_only_after_the_parity_gate(self):
+        with open(os.path.join(REPO_ROOT, ".github", "workflows", "pages.yml"), encoding="utf-8") as handle:
+            workflow = handle.read()
+        gate = workflow.index("node tests/web/parity_test.mjs")
+        self.assertLess(workflow.index("python3 tools/build_web.py"), gate)
+        self.assertLess(gate, workflow.index("tools/publish_pages.sh"))
+        self.assertIn("branches: [main]", workflow)
 
     def test_build_refuses_to_replace_a_folder_that_is_not_a_build(self):
         with tempfile.TemporaryDirectory() as scratch:
