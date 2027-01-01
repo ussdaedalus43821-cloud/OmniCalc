@@ -1,0 +1,93 @@
+# src/app/auto_loan_screen.nova - the auto loan calculator, behind one call
+# for the hosts. Same contract as the other screens: the input boxes AS
+# TYPED (strings) in; integers, scales and strings out.
+#
+# Sales tax = tax rate x (vehicle price - trade-in), rounded half-up to the
+# cent once: most US states tax the price after the trade-in credit (some
+# don't; the assumptions say so). The amount financed = price + sales tax -
+# down payment - trade-in. Fees (title, registration, dealer fees) aren't
+# included. Payment and schedule are the same TVM closed form and
+# amortization schedule as the amortization and mortgage screens.
+
+import "./parse_helpers.nova" as inputs
+import "../core/money.nova" as money
+import "../core/rates.nova" as rates
+import "../finance/tvm.nova" as tvm
+import "../finance/amortization.nova" as am
+import "./loan_view.nova" as view
+
+let CURRENCY = inputs.CURRENCY
+let SCALE = inputs.SCALE
+let MAX_MONTHS = 120
+
+let ASSUMPTIONS = [
+    "Sales tax = tax rate x (price - trade-in), rounded half-up to the cent. Most states tax the price after the trade-in; a few tax the full price.",
+    "Amount financed = price + sales tax - down payment - trade-in. Title, registration and dealer fees aren't included.",
+    "Payments are monthly, at the end of each month; monthly rate = APR / 12, kept exact.",
+    "Payment = the TVM closed form, rounded half-up to the cent; interest each month is rounded half-up to the cent; the final payment is adjusted to clear the balance.",
+    "Total cost = price + sales tax + interest."
+]
+
+def blank_is_zero(text) {
+    if trim(text) == "" {
+        return "0"
+    }
+    return text
+}
+
+export def calculate(price_text, down_text, trade_text, tax_text, rate_text, months_text) {
+    let price = inputs.limited_amount(price_text, "vehicle price")
+    if price.minor == 0 {
+        throw("parse: vehicle price must be more than 0")
+    }
+    let down = inputs.limited_amount(blank_is_zero(down_text), "down payment")
+    let trade = inputs.limited_amount(blank_is_zero(trade_text), "trade-in value")
+    if money.compare(trade, price) > 0 {
+        throw("parse: the trade-in value must not be more than the vehicle price")
+    }
+    let tax_rate = rates.annual(inputs.limited_percent_micro(blank_is_zero(tax_text), "sales tax rate"))
+    let monthly = inputs.limited_monthly_rate(rate_text, "interest rate")
+    let months = inputs.count(months_text, "loan term in months", 1, MAX_MONTHS)
+
+    let tax = money.multiply_rate(money.subtract(price, trade), tax_rate)
+    let financed = money.subtract(money.subtract(money.add(price, tax), down), trade)
+    if financed.minor <= 0 {
+        throw("parse: the down payment and trade-in cover the whole price, so there's nothing to finance")
+    }
+    let zero = money.make(0, SCALE, CURRENCY)
+    let payment = money.negate(tvm.pmt(financed, zero, months, monthly))
+    view.require_payable(financed, payment, monthly)
+    let table = am.schedule_table(financed, monthly, months, payment, zero, [])
+    let total_cost = price.minor + tax.minor + table.total_interest
+
+    let years_table = view.yearly_rows(table.rows)
+    let monthly_rows = []
+    for r in table.rows {
+        append(monthly_rows, [r[0], r[1], r[2], r[3], r[4], r[7]])
+    }
+    return {
+        currency: CURRENCY,
+        scale: SCALE,
+        answer_payment: {before: "Your monthly payment is ", amount: payment.minor, after: "."},
+        answer_interest: {before: "You'll pay ", amount: table.total_interest, after: " in interest over " + view.duration_text(table.payoff_period) + "."},
+        answer_total: {before: "The car costs ", amount: total_cost, after: " in all, counting sales tax and interest."},
+        amount_financed: financed.minor,
+        sales_tax: tax.minor,
+        total_interest: table.total_interest,
+        total_paid: table.total_paid,
+        payment: payment.minor,
+        payoff_period: table.payoff_period,
+        table_title: "Year-by-year table",
+        columns: ["year", "interest", "principal", "balance"],
+        column_kinds: ["count", "money", "money", "money"],
+        rows: years_table,
+        extra_tables: [{
+            title: "Monthly schedule",
+            columns: ["month", "payment", "interest", "principal", "balance", "adjustment"],
+            column_kinds: ["count", "money", "money", "money", "money", "money"],
+            rows: monthly_rows
+        }],
+        chart: view.chart(years_table),
+        assumptions: ASSUMPTIONS
+    }
+}

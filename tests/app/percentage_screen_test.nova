@@ -1,0 +1,36 @@
+# module: percentage_screen
+# expect: 21
+
+import "../../tools/check.nova" as t
+import "../../src/app/percentage_screen.nova" as screen
+
+t.check("15% of 80 is exactly 12", screen.calculate("of", "15", "80").answer_result, {before: "15% of 80 is exactly ", number: {value: 12, scale: 0}, after: "."})
+t.check("12.5% of 0.08 is exactly 0.01", screen.calculate("of", "12.5", "0.08").result, {value: 1, scale: 2})
+t.check("1 is about 33.333333% of 3 (rounded, marked about)", screen.calculate("is_what", "1", "3").answer_result, {before: "1 is about ", number: {value: 33333333, scale: 6}, after: "% of 3."})
+t.check("2 is about 66.666667% of 3 (half-up)", screen.calculate("is_what", "2", "3").result, {value: 66666667, scale: 6})
+t.check("0.1 + 0.2 style inputs stay exact: 0.3 is 30% of 1", screen.calculate("is_what", "0.3", "1").result, {value: 30, scale: 0})
+t.check("80 to 92 is a 15% increase", screen.calculate("change", "80", "92").answer_result, {before: "From 80 to 92 is exactly ", number: {value: 15, scale: 0}, after: "% increase."})
+t.check("92 to 80 is about a 13.043478% decrease", screen.calculate("change", "92", "80").answer_result, {before: "From 92 to 80 is about ", number: {value: 13043478, scale: 6}, after: "% decrease."})
+t.check("no change", screen.calculate("change", "5", "5").answer_result, {before: "From 5 to 5 is no change.", after: ""})
+t.check("negative numbers work: -20% of 50 is -10", screen.calculate("of", "-20", "50").result, {value: -10, scale: 0})
+t.check("decimal_of picks the fewest exact decimals", [screen.decimal_of(1, 8), screen.decimal_of(-3, 4)], [{value: 125, scale: 3, exact: true}, {value: -75, scale: 2, exact: true}])
+
+def of_zero() { screen.calculate("is_what", "5", "0") }
+t.check_throws("a percent of 0 is rejected", of_zero, "Y must not be 0")
+def from_zero() { screen.calculate("change", "0", "5") }
+t.check_throws("a change from 0 is rejected", from_zero, "X must not be 0")
+def bad_mode() { screen.calculate("times", "1", "2") }
+t.check_throws("an unknown mode is rejected", bad_mode, "mode must be of, is_what or change")
+
+# Genesis, PR 19 review: direction comes from the inputs, measured against |X|.
+t.check("-10 to -20 is a 100% decrease (it went down)", screen.calculate("change", "-10", "-20").answer_result, {before: "From -10 to -20 is exactly ", number: {value: 100, scale: 0}, after: "% decrease."})
+t.check("-10 to -5 is a 50% increase (it went up)", screen.calculate("change", "-10", "-5").answer_result, {before: "From -10 to -5 is exactly ", number: {value: 50, scale: 0}, after: "% increase."})
+t.check("-10 to 10 is a 200% increase", screen.calculate("change", "-10", "10").answer_result, {before: "From -10 to 10 is exactly ", number: {value: 200, scale: 0}, after: "% increase."})
+t.check("a tiny drop keeps its direction and shows its size: 1,000,000,000 to 999,999,999", screen.calculate("change", "1000000000", "999999999").answer_result, {before: "From 1000000000 to 999999999 is exactly ", number: {value: 1, scale: 7}, after: "% decrease."})
+t.check("a tiny answer is never shown as 0: 0.000001% of 0.000001", screen.calculate("of", "0.000001", "0.000001").answer_result, {before: "0.000001% of 0.000001 is exactly ", number: {value: 1, scale: 14}, after: "."})
+t.check("a tiny inexact answer gets 6 significant digits", screen.calculate("is_what", "1", "300000000").answer_result, {before: "1 is about ", number: {value: 333333, scale: 12}, after: "% of 300000000."})
+t.check("-5 to -5 is no change", screen.calculate("change", "-5", "-5").answer_result, {before: "From -5 to -5 is no change.", after: ""})
+def too_big() { screen.calculate("of", "1000000000000000", "1") }
+t.check_throws("a 16-digit X gets a plain message", too_big, "X must be less than 1,000,000,000,000,000 in size")
+
+t.finish()

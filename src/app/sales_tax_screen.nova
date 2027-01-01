@@ -1,0 +1,39 @@
+# src/app/sales_tax_screen.nova - the sales tax calculator, behind one call
+# for the hosts. Input boxes AS TYPED in; integers, scales and strings out.
+#
+# Tax = price x tax rate, rounded half-up to the cent once; total = price +
+# tax. The rate is typed (with up to 4 decimals, like 7.0625); OmniCalc
+# doesn't look up rates by location.
+
+import "./parse_helpers.nova" as inputs
+import "../core/money.nova" as money
+import "../core/rates.nova" as rates
+
+let CURRENCY = inputs.CURRENCY
+let SCALE = inputs.SCALE
+
+let ASSUMPTIONS = [
+    "Sales tax = price x tax rate, rounded half-up to the cent.",
+    "Total = price + sales tax.",
+    "The rate is the combined rate you type (state plus local); OmniCalc doesn't look rates up."
+]
+
+export def calculate(price_text, rate_text) {
+    let price = inputs.limited_amount(price_text, "price")
+    let rate = rates.annual(inputs.limited_percent_micro(rate_text, "sales tax rate"))
+    let tax = money.multiply_rate(price, rate)
+    let total = price.minor + tax.minor
+    return {
+        currency: CURRENCY,
+        scale: SCALE,
+        answer_tax: {before: "The sales tax is ", amount: tax.minor, after: "."},
+        answer_total: {before: "You'll pay ", amount: total, after: " in total."},
+        tax: tax.minor,
+        total: total,
+        table_title: "Details",
+        columns: ["item", "amount"],
+        column_kinds: ["text", "money"],
+        rows: [["Price", price.minor], ["Sales tax", tax.minor], ["Total", total]],
+        assumptions: ASSUMPTIONS
+    }
+}

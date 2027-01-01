@@ -491,6 +491,40 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   value × plot height / the tallest year's total, rounded half-up; bar edges are rounded
   positions of i × plot width / n, so bars tile the plot and never overlap.
 
+## Everyday money calculators (website batch 1, M-web4)
+- **Auto loan** (`src/app/auto_loan_screen.nova`): sales tax = rate × (price − trade-in), rounded
+  half-up once (most states credit the trade-in; the assumptions say a few don't). Amount financed
+  = price + tax − down − trade-in; fees aren't included. Payment and schedule are the amortization
+  screen's. Total cost = price + tax + interest. Terms 1–120 months.
+- **Tip** (`src/app/tip_screen.nova`): tip = bill × rate, rounded half-up once. An N-way split is
+  exact to the cent: everyone pays total // N, and total % N people pay one cent more, so the
+  shares always add up (the answer says who pays the extra cent).
+- **Sales tax** (`src/app/sales_tax_screen.nova`): tax = price × typed rate (up to 4 decimals),
+  rounded half-up once; no rate lookup by location.
+- **Percentage** (`src/app/percentage_screen.nova`): modes `of`, `is_what`, `change`; X and Y
+  parsed exactly at 6 decimals (below 10^15 in size), so each answer is an exact fraction, shown
+  exactly with the fewest decimals (0–6) that hold it, or rounded half-up to 6 and marked "about".
+  An answer that would show as 0 at 6 decimals gets 6 significant digits instead: a nonzero answer
+  never shows as zero. Percent change = (Y − X) / |X| × 100, and its direction (increase or
+  decrease) comes from comparing Y with X, never from the rounded answer: -10 → -5 is a 50%
+  increase.
+- **Website input limits** (parse_helpers `limited_amount`, `limited_percent_micro`,
+  `limited_monthly_rate`): the website calculators take amounts up to $1,000,000,000,000 and
+  percentages (interest, tax, tip) up to 100%, with plain messages past them.
+  `loan_view.require_payable` explains a payment that rounds to $0.00 or doesn't cover the first
+  month's interest, before amortization.nova would answer in minor units.
+- **Page answers carry no numbers.** `web_bridge.calculate_page_json` returns only the HTML, so an
+  answer with an integer past 2^53 (which engine-core refuses rather than round) still shows, as
+  Python formatted it. `calculate_json` (with numbers) is for the test page and the parity gate.
+- A field option `{"signed": True}` gives a website number box a ± button, because some phone
+  decimal keypads have no minus key. Answers use the phrase
+  form `{before, number: {value, scale}, after}` (a decimal instead of a money amount), which
+  `app.format_value` and `web_render` both format.
+- `src/app/loan_view.nova` holds what the loan screens share (payoff time in words, yearly rows,
+  the chart layout), extracted from the mortgage screen when the auto loan became the second user.
+- Website forms now support drop-downs (a field with `choices`); `rows` fields still aren't on the
+  website.
+
 ## Amortization rules (`src/finance/amortization.nova`)
 - **Magnitudes, not signed cash flows.** Principal, payment, extra and lump sums are positive
   money, and rows report positive amounts. To use a TVM payment, which is negative, pass
@@ -584,7 +618,8 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
 
 ## v1 scope
 Scientific, units, TVM, amortization, compound interest, amortization CSV export. **No tax.**
-(Sean's website plan of 2027-01-01 lists a sales tax calculator; re-scope this line in that PR.)
+Re-scoped 2027-01-01: "no tax" means income tax and tax filing. Sales tax on a typed rate is in
+scope (the sales tax and auto loan calculators, website batch 1, from Sean's website plan).
 (`business`, the rest of `investments`, storage and PDF are post-v1 unless re-scoped.)
 
 ## Architecture
@@ -609,6 +644,9 @@ Scientific, units, TVM, amortization, compound interest, amortization CSV export
 - src/host/web_bridge.py — the browser host's Python doorway to app.calculate (Pyodide)
 - src/host/web_render.py — the website's HTML for a form and a result (build and browser)
 - src/app/mortgage_screen.nova — the mortgage calculator (M-web2; desktop tab and web page)
+- src/app/loan_view.nova — shared loan views: duration text, yearly rows, chart layout (M-web4)
+- src/app/auto_loan_screen.nova, tip_screen.nova, percentage_screen.nova, sales_tax_screen.nova —
+  website batch 1 (M-web4; desktop tabs and web pages)
 - web/ — the website: pages/ (templates), site.css, engine/ (Web Worker, engine core, client,
   page controller), test.html, pinned Pyodide
 - tools/build_web.py — builds web/dist/ (engine bundle + SHA-256 manifest)

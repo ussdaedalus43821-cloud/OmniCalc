@@ -30,6 +30,30 @@ export def amount(text, what) {
     return money.make(minor, SCALE, CURRENCY)
 }
 
+# The website calculators' limits (website batch 1 review): amounts up to
+# $1 trillion and percentages up to 100%, so an extreme input gets a plain
+# message instead of a technical one or a page-wide number.
+export let MAX_AMOUNT_MINOR = 100000000000000
+export let MAX_PERCENT_MICRO = 1000000
+
+# amount(), at most MAX_AMOUNT_MINOR.
+export def limited_amount(text, what) {
+    let value = amount(text, what)
+    if value.minor > MAX_AMOUNT_MINOR {
+        throw("parse: " + what + " must be at most $1,000,000,000,000")
+    }
+    return value
+}
+
+# annual_rate_micro() (never negative), at most 100%.
+export def limited_percent_micro(text, what) {
+    let micro = annual_rate_micro(text, what, false)
+    if micro > MAX_PERCENT_MICRO {
+        throw("parse: " + what + " must be at most 100%")
+    }
+    return micro
+}
+
 # An annual percentage -> micro-units. allow_negative: false rejects any
 # negative rate; true allows down to (not including) -100%.
 export def annual_rate_micro(text, what, allow_negative) {
@@ -49,6 +73,11 @@ export def annual_rate_micro(text, what, allow_negative) {
 # An annual percentage -> the exact monthly rate {num, den} (annual / 12).
 export def monthly_rate(text, what, allow_negative) {
     return rates.per_period(rates.annual(annual_rate_micro(text, what, allow_negative)), MONTHS_PER_YEAR)
+}
+
+# limited_percent_micro() as the exact monthly rate (annual / 12).
+export def limited_monthly_rate(text, what) {
+    return rates.per_period(rates.annual(limited_percent_micro(text, what)), MONTHS_PER_YEAR)
 }
 
 # A whole number in least..most.

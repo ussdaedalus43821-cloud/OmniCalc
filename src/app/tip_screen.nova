@@ -1,0 +1,72 @@
+# src/app/tip_screen.nova - the tip calculator, behind one call for the
+# hosts. Input boxes AS TYPED in; integers, scales and strings out.
+#
+# Tip = bill x tip rate, rounded half-up to the cent once. Split N ways, the
+# total almost never divides into whole cents, so OmniCalc says exactly who
+# pays what: everyone pays total // N cents, and the remainder's worth of
+# people pay one cent more, so the shares always add up to the total.
+
+import "./parse_helpers.nova" as inputs
+import "../core/money.nova" as money
+import "../core/rates.nova" as rates
+
+let CURRENCY = inputs.CURRENCY
+let SCALE = inputs.SCALE
+let MAX_PEOPLE = 100
+
+let ASSUMPTIONS = [
+    "Tip = bill x tip %, rounded half-up to the cent.",
+    "The tip is worked out on the bill as typed (usually before tax).",
+    "Split evenly to the cent: when the total doesn't divide exactly, some people pay one cent more, so the shares add up to the total exactly."
+]
+
+def plural(n, one, many) {
+    if n == 1 {
+        return str(n) + " " + one
+    }
+    return str(n) + " " + many
+}
+
+export def calculate(bill_text, tip_text, people_text) {
+    let bill = inputs.limited_amount(bill_text, "bill")
+    let tip_rate = rates.annual(inputs.limited_percent_micro(tip_text, "tip"))
+    let people = inputs.count(people_text, "number of people", 1, MAX_PEOPLE)
+
+    let tip = money.multiply_rate(bill, tip_rate)
+    let total = bill.minor + tip.minor
+    let share = total // people
+    let one_more = total % people
+
+    let shares = {before: "", after: ""}
+    if people > 1 and one_more == 0 {
+        shares = {before: "Split " + str(people) + " ways, each person pays ", amount: share, after: "."}
+    } else if people > 1 {
+        shares = {
+            before: "Split " + str(people) + " ways: " + plural(people - one_more, "person pays", "people pay") + " ",
+            amount: share,
+            after: " and " + plural(one_more, "person pays", "people pay") + " one cent more, so it adds up exactly."
+        }
+    }
+    let rows = []
+    for i = 1 to people {
+        if i <= people - one_more {
+            append(rows, [i, share])
+        } else {
+            append(rows, [i, share + 1])
+        }
+    }
+    return {
+        currency: CURRENCY,
+        scale: SCALE,
+        answer_tip: {before: "Leave a ", amount: tip.minor, after: " tip."},
+        answer_total: {before: "The total is ", amount: total, after: "."},
+        answer_split: shares,
+        tip: tip.minor,
+        total: total,
+        table_title: "Who pays what",
+        columns: ["person", "pays"],
+        column_kinds: ["count", "money"],
+        rows: rows,
+        assumptions: ASSUMPTIONS
+    }
+}

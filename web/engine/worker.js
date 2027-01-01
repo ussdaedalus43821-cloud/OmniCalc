@@ -70,6 +70,8 @@ self.onmessage = async (event) => {
       const answer = started.calculate(message.screen, message.inputs);
       delete answer.raw;
       port.postMessage({ ok: true, value: answer });
+    } else if (message.type === "page") {
+      port.postMessage({ ok: true, value: started.calculatePage(message.screen, message.inputs) });
     } else {
       throw new Error("unknown message type " + message.type);
     }

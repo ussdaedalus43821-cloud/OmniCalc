@@ -1,5 +1,5 @@
 # module: mortgage_screen
-# expect: 29
+# expect: 31
 #
 # The mortgage screen. Its loan math is the amortization screen's, so the
 # canonical case is checked against amortization_screen.calculate() on the
@@ -82,5 +82,10 @@ def no_term() { screen.calculate("300,000", "60,000", "6.5", "0", "") }
 t.check_throws("a zero-year term is rejected", no_term, "loan term in years must be 1-50")
 def bad_rate() { screen.calculate("300,000", "60,000", "6.5%", "30", "") }
 t.check_throws("a typed % sign is rejected with the field name", bad_rate, "interest rate \"6.5%\" is not a number")
+
+def penny_mortgage() { screen.calculate("0.02", "0.01", "0", "1", "") }
+t.check_throws("a payment that rounds to $0.00 is explained", penny_mortgage, "the monthly payment rounds to $0.00")
+def huge_home() { screen.calculate("1,000,000,000,001", "0", "7", "30", "") }
+t.check_throws("a home price above $1 trillion is rejected plainly", huge_home, "home price must be at most $1,000,000,000,000")
 
 t.finish()
