@@ -91,10 +91,17 @@ def months_words(months) {
     return join(words, " ")
 }
 
-# The shown schedule: monthly rows add up to the yearly rows, the yearly rows
-# to the chart, and every regular month pays the shown payment.
+# The shown chart's fixed parts, written here separately from loan_view.nova.
+let CHART = {width: 640, height: 262, left: 8, top: 12, plot_width: 624, plot_height: 216, gap: 2}
+
+# The shown schedule, every cell: each month's balance follows from the
+# last (starting at the loan), payment = interest + principal, each regular
+# month pays the shown payment with no adjustment, and the last month pays
+# off the rest with its adjustment accounted for. The monthly rows add up
+# to the yearly rows, and the chart shows the yearly rows: every bar's
+# amounts, size and place, the axis labels, the legend and the title.
 # {interest, months, paid} or {error}.
-def shown_schedule(monthly, yearly, chart, payment, extra, extra_at) {
+def shown_schedule(monthly, yearly, chart, loan, payment, extra, extra_at, adjustment_at) {
     let interest = 0
     let paid = 0
     let sums = []
@@ -102,11 +109,32 @@ def shown_schedule(monthly, yearly, chart, payment, extra, extra_at) {
     let rows_count = len(monthly)
     let year_interest = 0
     let year_principal = 0
+    let balance = loan
     let regular = payment + extra
     for row in monthly {
         count = count + 1
+        let shown_extra = 0
+        if extra_at >= 0 {
+            shown_extra = row[extra_at]
+        }
+        let problem = ""
         if row[0] != count {
-            return shown_error("month " + str(count) + " is numbered " + str(row[0]))
+            problem = " is numbered " + str(row[0])
+        } else if row[1] != row[2] + row[3] {
+            problem = "'s payment isn't its interest plus principal"
+        } else if row[4] != balance - row[3] {
+            problem = "'s balance doesn't follow from the month before"
+        } else if shown_extra != extra {
+            problem = "'s extra payment isn't the one entered"
+        } else if count < rows_count {
+            if row[1] != regular or row[adjustment_at] != 0 or row[4] <= 0 {
+                problem = " doesn't pay the shown payment"
+            }
+        } else if row[4] != 0 or row[adjustment_at] != row[1] - regular {
+            problem = ", the last, doesn't pay off the rest with its adjustment shown"
+        }
+        if problem != "" {
+            return shown_error("month " + str(count) + problem)
         }
         year_interest = year_interest + row[2]
         year_principal = year_principal + row[3]
@@ -117,20 +145,32 @@ def shown_schedule(monthly, yearly, chart, payment, extra, extra_at) {
         }
         interest = interest + row[2]
         paid = paid + row[1]
-        if count < rows_count {
-            if row[1] != regular or (extra_at >= 0 and row[extra_at] != extra) {
-                return shown_error("month " + str(count) + " doesn't pay the shown payment")
-            }
-        }
+        balance = row[4]
     }
-    if count == 0 or monthly[count - 1][4] != 0 {
-        return shown_error("the schedule doesn't end at $0.00")
+    if count == 0 {
+        return shown_error("the schedule is empty")
     }
     if yearly != sums {
         return shown_error("the yearly table doesn't add up to the monthly one")
     }
-    if len(chart.bars) != len(yearly) {
-        return shown_error("the chart has " + str(len(chart.bars)) + " bars for " + str(len(yearly)) + " years")
+    let chart_problem = shown_chart(chart, yearly)
+    if chart_problem != "" {
+        return shown_error(chart_problem)
+    }
+    return {interest: interest, months: count, paid: paid}
+}
+
+# "" when the chart shows exactly the yearly rows, or what's wrong.
+def shown_chart(chart, yearly) {
+    let n = len(yearly)
+    if chart.kind != "stacked_bars" or chart.title != "Principal and interest paid each year" or chart.lower_name != "Principal" or chart.upper_name != "Interest" or chart.axis_label != "Year" {
+        return "the chart's title or legend"
+    }
+    if chart.width != CHART.width or chart.height != CHART.height or chart.plot != {left: CHART.left, top: CHART.top, width: CHART.plot_width, height: CHART.plot_height} {
+        return "the chart's frame"
+    }
+    if len(chart.bars) != n {
+        return "the chart has " + str(len(chart.bars)) + " bars for " + str(n) + " years"
     }
     let peak = 0
     for y in yearly {
@@ -139,22 +179,41 @@ def shown_schedule(monthly, yearly, chart, payment, extra, extra_at) {
         }
     }
     if chart.peak != peak {
-        return shown_error("the chart's scale isn't the largest year")
+        return "the chart's scale isn't the largest year"
     }
-    let base = chart.plot.top + chart.plot.height
-    for i = 0 to len(yearly) - 1 {
+    let base = CHART.top + CHART.plot_height
+    if chart.label_y != base + 26 {
+        return "the chart's axis labels are out of place"
+    }
+    let gap = CHART.gap
+    if CHART.plot_width // n < 4 * CHART.gap {
+        gap = 0
+    }
+    let labels = []
+    for i = 0 to n - 1 {
         let bar = chart.bars[i]
         let y = yearly[i]
-        let lower_height = (2 * y[2] * chart.plot.height + peak) // (2 * peak)
-        let total_height = (2 * (y[1] + y[2]) * chart.plot.height + peak) // (2 * peak)
+        let left = CHART.left + (2 * i * CHART.plot_width + n) // (2 * n)
+        let right = CHART.left + (2 * (i + 1) * CHART.plot_width + n) // (2 * n)
+        let lower_height = (2 * y[2] * CHART.plot_height + peak) // (2 * peak)
+        let total_height = (2 * (y[1] + y[2]) * CHART.plot_height + peak) // (2 * peak)
         if bar.label != "Year " + str(y[0]) or bar.lower.amount != y[2] or bar.upper.amount != y[1] {
-            return shown_error("chart bar " + str(i + 1) + " doesn't show year " + str(y[0]))
+            return "chart bar " + str(i + 1) + " doesn't show year " + str(y[0])
+        }
+        if bar.x != left or bar.width != right - left - gap {
+            return "chart bar " + str(i + 1) + " is out of place"
         }
         if bar.lower.height != lower_height or bar.upper.height != total_height - lower_height or bar.lower.y != base - lower_height or bar.upper.y != base - total_height {
-            return shown_error("chart bar " + str(i + 1) + " isn't drawn to scale")
+            return "chart bar " + str(i + 1) + " isn't drawn to scale"
+        }
+        if y[0] == 1 or i == n - 1 or (y[0] % 5 == 0 and n - y[0] > 2) {
+            append(labels, {x: left + (right - left - gap) // 2, text: str(y[0])})
         }
     }
-    return {interest: interest, months: count, paid: paid}
+    if chart.labels != labels {
+        return "the chart's year labels"
+    }
+    return ""
 }
 
 # ================================================================ loans
@@ -206,7 +265,7 @@ def display_mortgage(result, principal, extra) {
     if not phrase_is(result.answer_interest, "You'll pay ", " in interest, and the loan is paid off in " + months_words(months) + ".") {
         return shown_error("the interest sentence")
     }
-    let schedule = shown_schedule(result.extra_tables[0].rows, result.rows, result.chart, payment, extra, 5)
+    let schedule = shown_schedule(result.extra_tables[0].rows, result.rows, result.chart, principal, payment, extra, 5, 6)
     if "error" in schedule {
         return schedule
     }
@@ -266,7 +325,7 @@ def display_auto_loan(result, price) {
     if not phrase_is(result.answer_total, "The car costs ", " in all, counting sales tax and interest.") {
         return shown_error("the total cost sentence")
     }
-    let schedule = shown_schedule(result.extra_tables[0].rows, result.rows, result.chart, payment, 0, -1)
+    let schedule = shown_schedule(result.extra_tables[0].rows, result.rows, result.chart, result.amount_financed, payment, 0, -1, 5)
     if "error" in schedule {
         return schedule
     }

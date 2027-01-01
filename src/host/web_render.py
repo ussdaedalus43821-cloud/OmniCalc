@@ -157,8 +157,8 @@ def render_checking(screen_key, result):
     """The answer before its self-check finishes: shown at once, with a
     "checking" line; the page dims it and blocks copying and printing until
     render_result's checked version replaces it."""
-    pending = ("<p class=\"check check-pending\" role=\"status\"><span class=\"spinner\" aria-hidden=\"true\"></span> "
-               "Checking this answer three independent ways&hellip;</p>")
+    pending = ("<p class=\"check check-pending\" role=\"status\"><span class=\"spinner\" aria-hidden=\"true\"></span>"
+               "<span> Checking this answer three independent ways&hellip;</span></p>")
     return {"answer": "".join([render_answer(screen_key, result), pending]), "details": render_details(screen_key, result)}
 
 

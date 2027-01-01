@@ -1,5 +1,5 @@
 # module: self_check
-# expect: 33
+# expect: 38
 #
 # The 2-of-3 self-check: every website calculator verifies on typical and
 # edge inputs, and breaking each method in turn (faults) gives the right
@@ -84,7 +84,7 @@ t.check("vote: methods 2 and 3 outvote the formula", sc.vote([{a: 9}, {a: 1}, {a
 let shown = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
 shown.extra_tables[0].rows[10][2] = shown.extra_tables[0].rows[10][2] + 1
 let audited = sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], shown, [])
-t.check("one wrong cent in month 11's interest: the shown schedule and the audit both dissent, so no number", [audited.status, audited.methods[0], audited.methods[2]], ["failed", {error: "display: the yearly table doesn't add up to the monthly one"}, {error: "audit: month 11 shows interest 171729, not 171728"}])
+t.check("one wrong cent in month 11's interest: the shown schedule and the audit both dissent, so no number", [audited.status, audited.methods[0], audited.methods[2]], ["failed", {error: "display: month 11's payment isn't its interest plus principal"}, {error: "audit: month 11 shows interest 171729, not 171728"}])
 let yearly = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
 yearly.rows[4][1] = yearly.rows[4][1] + 1
 t.check("a yearly row that doesn't add up: both dissent", [sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], yearly, []).methods[0], sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], yearly, []).methods[2]], [{error: "display: the yearly table doesn't add up to the monthly one"}, {error: "audit: the yearly table doesn't add up to the monthly one"}])
@@ -125,6 +125,23 @@ t.check("the payoff time in words wrong: outvoted", tampered("mortgage", ["400,0
 let fact = auto_loan.calculate("35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60")
 fact.amount_financed = fact.amount_financed + 1
 t.check("the auto loan's amount-financed fact a cent off: outvoted", tampered("auto_loan", ["35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60"], fact), ["majority", 1])
+
+# Every cell of the monthly table and every part of the chart (Genesis, PR 22 retest).
+let balance_cell = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
+balance_cell.extra_tables[0].rows[100][4] = balance_cell.extra_tables[0].rows[100][4] + 1
+t.check("one intermediate monthly balance a cent off: method 1 dissents too", sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], balance_cell, []).methods[0], {error: "display: month 101's balance doesn't follow from the month before"})
+let adjusted = auto_loan.calculate("35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60")
+adjusted.extra_tables[0].rows[59][5] = adjusted.extra_tables[0].rows[59][5] + 1
+t.check("the last month's adjustment off: method 1 dissents", sc.verify("auto_loan", ["35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60"], adjusted, []).methods[0], {error: "display: month 60, the last, doesn't pay off the rest with its adjustment shown"})
+let labelled = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
+labelled.chart.labels[1].text = "6"
+t.check("a wrong year on the chart's axis: outvoted", tampered("mortgage", ["400,000", "80,000", "6.5", "30", ""], labelled), ["majority", 1])
+let legend = auto_loan.calculate("35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60")
+legend.chart.upper_name = "Principal"
+t.check("a swapped chart legend: outvoted", tampered("auto_loan", ["35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60"], legend), ["majority", 1])
+let moved = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
+moved.chart.bars[2].x = moved.chart.bars[2].x + 1
+t.check("a chart bar moved sideways: outvoted", tampered("mortgage", ["400,000", "80,000", "6.5", "30", ""], moved), ["majority", 1])
 
 # Small percentages no longer raise a false warning (Genesis, PR 22 review).
 let small = []

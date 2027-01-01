@@ -30,6 +30,12 @@
     errorBox.hidden = !text;
   }
 
+  // The page arrives with its example answer already checked at build time;
+  // if that check wasn't verified, it's logged here too (this device only).
+  if (answerBox.querySelector(".check-majority, .check-failed")) {
+    console.warn("OmniCalc self-check: the example answer on this page did not verify.");
+  }
+
   engine.start()
     .then(() => engine.page(screen, fields.map((field) => field.value)))
     .then(() => {
@@ -69,6 +75,16 @@
     }
   });
 
+  // An answer whose check was abandoned (a newer Calculate with a rejected
+  // input) is taken down, never left up unchecked.
+  function dropUncheckedAnswer() {
+    if (answerBox.classList.contains("checking")) {
+      answerBox.innerHTML = "";
+      result.innerHTML = "";
+      showChecking(false);
+    }
+  }
+
   function showChecking(on) {
     answerBox.classList.toggle("checking", on);
     result.classList.toggle("checking", on);
@@ -77,7 +93,14 @@
   async function runCheck(inputs, token, calcMs) {
     const slow = setTimeout(() => {
       if (currentCheck === token) {
-        status.textContent = "Still checking this answer. It's taking longer than usual, so the numbers stay dimmed until it finishes.";
+        const message = "Still checking this answer. It's taking longer than usual, so the numbers stay dimmed until it finishes.";
+        // Beside the checking indicator, at the top of the answer, where a
+        // phone shows it; and in the status line under the form.
+        const pending = answerBox.querySelector(".check-pending");
+        if (pending) {
+          pending.lastChild.textContent = " ".concat(message);
+        }
+        status.textContent = message;
       }
     }, 2000);
     try {
@@ -147,11 +170,13 @@
           currentCheck = null;
         }
       } else {
+        dropUncheckedAnswer();
         showError(answer.error.replace("parse: ", ""));
         status.textContent = "";
         currentCheck = null;
       }
     } catch (error) {
+      dropUncheckedAnswer();
       showError("Something went wrong: " + error.message);
       status.textContent = "";
       currentCheck = null;
