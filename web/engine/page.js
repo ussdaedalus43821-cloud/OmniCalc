@@ -59,33 +59,102 @@
     result.classList.add("stale");
   });
 
+  // While a self-check runs, the answer is shown dimmed and marked
+  // "checking": it can't be selected, copied or printed (web/site.css), and
+  // it is replaced by the checked answer, a warning, or the error.
+  let currentCheck = null;
+  document.addEventListener("copy", (event) => {
+    if (answerBox.classList.contains("checking") || result.classList.contains("checking")) {
+      event.preventDefault();
+    }
+  });
+
+  function showChecking(on) {
+    answerBox.classList.toggle("checking", on);
+    result.classList.toggle("checking", on);
+  }
+
+  async function runCheck(inputs, token, calcMs) {
+    const slow = setTimeout(() => {
+      if (currentCheck === token) {
+        status.textContent = "Still checking this answer. It's taking longer than usual, so the numbers stay dimmed until it finishes.";
+      }
+    }, 2000);
+    try {
+      const checked = await engine.check(screen, inputs);
+      if (currentCheck !== token) {
+        return;
+      }
+      if (!checked.ok) {
+        answerBox.innerHTML = "";
+        result.innerHTML = "";
+        showError(checked.error.replace("parse: ", ""));
+        status.textContent = "";
+        return;
+      }
+      if (checked.check_status !== "verified") {
+        // The self-check's record stays on this device: the console only.
+        console.warn("OmniCalc self-check " + checked.check_status + ": " + checked.check_log);
+      }
+      answerBox.innerHTML = checked.html.answer;
+      result.innerHTML = checked.html.details;
+      status.textContent = checked.check_status === "verified"
+        ? "Calculated exactly in " + calcMs + " ms and checked three ways."
+        : "";
+    } catch (error) {
+      if (currentCheck === token) {
+        answerBox.innerHTML = "";
+        result.innerHTML = "";
+        showError("The answer couldn't be checked, so it isn't shown: " + error.message);
+        status.textContent = "";
+      }
+    } finally {
+      clearTimeout(slow);
+      if (currentCheck === token) {
+        showChecking(false);
+        currentCheck = null;
+      }
+    }
+  }
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     button.disabled = true;
     showError("");
     status.textContent = "Calculating...";
+    const token = {};
+    currentCheck = token;
     try {
-      const answer = await engine.page(screen, fields.map((field) => field.value));
+      const inputs = fields.map((field) => field.value);
+      const answer = await engine.page(screen, inputs);
+      if (currentCheck !== token) {
+        return;
+      }
       if (answer.ok) {
-        if (answer.check_status && answer.check_status !== "verified") {
-          // The self-check's record stays on this device: the console only.
-          console.warn("OmniCalc self-check " + answer.check_status + ": " + answer.check_log);
-        }
         answerBox.innerHTML = answer.html.answer;
         result.innerHTML = answer.html.details;
         answerBox.classList.remove("stale");
         result.classList.remove("stale");
-        status.textContent = "Calculated exactly in " + answer.ms + " ms.";
         if (!window.matchMedia("(min-width: 900px)").matches) {
           answerBox.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+        if (answer.check_pending) {
+          showChecking(true);
+          status.textContent = "Checking...";
+          runCheck(inputs, token, answer.ms);
+        } else {
+          status.textContent = "Calculated exactly in " + answer.ms + " ms.";
+          currentCheck = null;
         }
       } else {
         showError(answer.error.replace("parse: ", ""));
         status.textContent = "";
+        currentCheck = null;
       }
     } catch (error) {
       showError("Something went wrong: " + error.message);
       status.textContent = "";
+      currentCheck = null;
     } finally {
       button.disabled = false;
     }

@@ -107,14 +107,36 @@ class SelfCheckTest(unittest.TestCase):
         self.assertEqual((record["screen"], record["status"], record["inputs"]), ("sales_tax", "failed", inputs))
         self.assertEqual(len(record["methods"]), 3)
 
-    def test_a_page_answer_carries_the_check_as_text_only(self):
-        page = json.loads(web_bridge.calculate_page_json("percentage", json.dumps(["of", "15", "80"])))
-        self.assertEqual(page["check_status"], "verified")
-        self.assertNotIn("check", page)
-        self.assertIsInstance(page["check_log"], str)
-        self.assertIn("Checked three independent ways", page["html"]["answer"])
-        full = json.loads(web_bridge.calculate_json("percentage", json.dumps(["of", "15", "80"])))
+    def test_a_page_answers_at_once_then_the_check_replaces_it(self):
+        # Sean, 2027-01-01: show the answer right away, marked "checking".
+        inputs = json.dumps(["of", "15", "80"])
+        first = json.loads(web_bridge.calculate_page_json("percentage", inputs))
+        self.assertTrue(first["check_pending"])
+        self.assertNotIn("check_status", first)
+        self.assertIn("Checking this answer three independent ways", first["html"]["answer"])
+        self.assertNotIn("Checked three independent ways", first["html"]["answer"])
+        checked = json.loads(web_bridge.check_page_json("percentage", inputs))
+        self.assertEqual(checked["check_status"], "verified")
+        self.assertIsInstance(checked["check_log"], str)
+        self.assertIn("Checked three independent ways", checked["html"]["answer"])
+        self.assertNotIn("Checking this answer", checked["html"]["answer"])
+        for answer in (first, checked):
+            self.assertNotIn("check", answer)
+            self.assertNotIn("result", answer)
+        full = json.loads(web_bridge.calculate_json("percentage", inputs))
         self.assertEqual(full["check"]["status"], "verified")
+
+    def test_a_check_without_a_fresh_answer_calculates_again(self):
+        inputs = json.dumps(["49.99", "7.25"])
+        checked = json.loads(web_bridge.check_page_json("sales_tax", inputs))
+        self.assertEqual(checked["check_status"], "verified")
+        refused = json.loads(web_bridge.check_page_json("sales_tax", json.dumps(["abc", "7"])))
+        self.assertFalse(refused["ok"])
+
+    def test_screens_without_a_self_check_answer_checked_at_once(self):
+        page = json.loads(web_bridge.calculate_page_json("savings", json.dumps(app.default_inputs("savings"))))
+        self.assertTrue(page["ok"])
+        self.assertNotIn("check_pending", page)
 
     def test_screens_without_a_self_check_are_unchanged(self):
         inputs = app.default_inputs("savings")

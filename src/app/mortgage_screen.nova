@@ -73,7 +73,7 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
     let saving = {before: "", after: ""}
     let saved_months = {interest: 0, months: 0}
     if extra.minor > 0 {
-        let plain = am.schedule_table(principal, monthly, months, payment, money.make(0, SCALE, CURRENCY), [])
+        let plain = am.schedule_totals(principal, monthly, months, payment, money.make(0, SCALE, CURRENCY), [])
         let sooner = plain.payoff_period - table.payoff_period
         let saved = plain.total_interest - table.total_interest
         saved_months = {interest: saved, months: sooner}
@@ -96,7 +96,7 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
     let years_table = view.yearly_rows(table.rows)
     let monthly_rows = []
     for r in table.rows {
-        append(monthly_rows, [r[0], r[1], r[2], r[3], r[4], r[6], r[7]])
+        append(monthly_rows, r[0:5] + r[6:8])
     }
     return {
         currency: CURRENCY,

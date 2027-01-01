@@ -555,6 +555,12 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   `~/.omnicalc/self-check.log`), never sent. An optional **Report this problem** link/button opens
   a prefilled GitHub issue (calculator, inputs, the three results) that the visitor reviews and
   chooses to submit; nothing is sent unless they submit it on GitHub.
+- **Show first, marked "checking"** (Sean, 2027-01-01): a page gets its answer at once
+  (`web_bridge.calculate_page_json`, `check_pending`), shown dimmed with a "checking" spinner, not
+  selectable, copyable or printable; then `check_page_json` replaces it with the checked answer,
+  the warning, or the error in place of the numbers. After 2 seconds the page says it's still
+  checking. No answer is ever left up as final without its check. The desktop checks before
+  showing (no waiting there).
 - `verify(screen, inputs, result, faults)`: `faults` breaks methods on purpose for tests
   (`tests/check/`, `tests/host/self_check_test.py`). Hosts pass [].
 - Answers with no exact fraction (XIRR, CAGR, sin, log on the desktop-only screens, not yet

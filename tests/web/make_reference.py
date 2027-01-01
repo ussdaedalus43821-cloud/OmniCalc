@@ -100,7 +100,12 @@ def main(argv):
         page = json.loads(web_bridge.calculate_page_json(key, json.dumps(inputs)))
         if not page["ok"] or "result" in page:
             raise SystemExit("page case {} {}: {}".format(key, inputs, page))
-        records.append({"screen": key, "kind": "page", "inputs": inputs, "html": page["html"]})
+        record = {"screen": key, "kind": "page", "inputs": inputs, "html": page["html"]}
+        if page.get("check_pending"):
+            checked = json.loads(web_bridge.check_page_json(key, json.dumps(inputs)))
+            record["checked_html"] = checked["html"]
+            record["check_status"] = checked["check_status"]
+        records.append(record)
     with open(argv[0], "w", encoding="utf-8") as handle:
         json.dump({"novalang": version, "cases": records}, handle)
     rejected = sum(1 for record in records if "canonical" in record and "\"ok\": false" in record["canonical"])
