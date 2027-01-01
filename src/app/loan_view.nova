@@ -64,18 +64,20 @@ export def duration_text(months) {
 # extra, adjustment] -> yearly rows [year, interest, principal, balance].
 export def yearly_rows(table_rows) {
     let years = []
-    let year = 0
+    let year = 1
+    let month = 0
     let interest = 0
     let principal = 0
     let balance = 0
     for r in table_rows {
-        let this_year = (r[0] - 1) // MONTHS_PER_YEAR + 1
-        if this_year != year and year > 0 {
+        if month == MONTHS_PER_YEAR {
             append(years, [year, interest, principal, balance])
+            year = year + 1
+            month = 0
             interest = 0
             principal = 0
         }
-        year = this_year
+        month = month + 1
         interest = interest + r[2]
         principal = principal + r[3]
         balance = r[4]

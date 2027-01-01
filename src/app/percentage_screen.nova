@@ -92,6 +92,7 @@ export def calculate(mode, x_text, y_text) {
     let unit = pow(10, INPUT_SCALE)
     let result = {}
     let answer = {}
+    let direction = ""
     if mode == "of" {
         result = decimal_of(x * y, unit * unit * 100)
         answer = {before: xs + "% of " + ys + " is " + how(result), number: {value: result.value, scale: result.scale}, after: "."}
@@ -106,6 +107,12 @@ export def calculate(mode, x_text, y_text) {
             throw("parse: X must not be 0 (a change from 0 has no percent)")
         }
         result = decimal_of((y - x) * 100, abs(x))
+        direction = "none"
+        if y > x {
+            direction = "increase"
+        } else if y < x {
+            direction = "decrease"
+        }
         if y == x {
             answer = {before: "From " + xs + " to " + ys + " is no change.", after: ""}
         } else {
@@ -124,6 +131,7 @@ export def calculate(mode, x_text, y_text) {
         answer_result: answer,
         result: {value: result.value, scale: result.scale},
         exact: result.exact,
+        direction: direction,
         table_title: "Details",
         columns: ["item", "value"],
         column_kinds: ["text", "decimal"],

@@ -528,6 +528,45 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
 - Website forms now support drop-downs (a field with `choices`); `rows` fields still aren't on the
   website.
 
+## Self-check (2 of 3), website calculators (Sean, 2027-01-01)
+- `src/check/self_check.nova` works out every answer of the five website calculators (mortgage,
+  auto loan, tip, sales tax, percentage) three independent ways and votes on the headline numbers,
+  compared exactly:
+  - method 1, **formula**: the calculator's own result, read from **what the page shows**: every
+    answer sentence (rebuilt word for word from its numbers), fact, table row and chart bar must
+    agree, or method 1 dissents (Genesis, PR 22 review: a wrong shown sentence got the mark);
+  - method 2, **replay**: steps through the arithmetic (loans: replays the exact balance with
+    proved integer bounds to find the payment, then the schedule cent by cent; percentage: long
+    division digit by digit; tip split: each person's slice of the total);
+  - method 3, **backward**: solves back from the result (loans: present value from the last
+    payment back, then an audit of every shown monthly and yearly row; percentage: whether the
+    reduced denominator is 2^a 5^b; tip split: the largest share and who pays it).
+- Methods 2 and 3 share no formula code with the calculator or each other: each has its own half-up
+  copy, its own way to build a percentage's fraction, and its own way to solve a loan's payment
+  (replay: p* = principal x G / S built month by month; backward: p* = principal / A, the present
+  value of 1 a month built from the last month back), neither starting from the calculator's
+  payment. They share only the input parsing and rate conversion. All exact integers, no float
+  tolerances.
+- 3 agree: **verified**, a small mark under the answer. 2 agree: **majority**, the majority answer
+  with a warning (when the formula is the one outvoted, only the agreed headline numbers show, not
+  its tables or chart). None agree: **failed**, no number, only an error. A method that can't
+  reach an answer agrees with nothing.
+- Not verified -> logged **only on the visitor's device** (the browser console; the desktop's
+  `~/.omnicalc/self-check.log`), never sent. An optional **Report this problem** link/button opens
+  a prefilled GitHub issue (calculator, inputs, the three results) that the visitor reviews and
+  chooses to submit; nothing is sent unless they submit it on GitHub.
+- **Show first, marked "checking"** (Sean, 2027-01-01): a page gets its answer at once
+  (`web_bridge.calculate_page_json`, `check_pending`), shown dimmed with a "checking" spinner, not
+  selectable, copyable or printable; then `check_page_json` replaces it with the checked answer,
+  the warning, or the error in place of the numbers. After 2 seconds the page says it's still
+  checking. No answer is ever left up as final without its check. The desktop checks before
+  showing (no waiting there).
+- `verify(screen, inputs, result, faults)`: `faults` breaks methods on purpose for tests
+  (`tests/check/`, `tests/host/self_check_test.py`). Hosts pass [].
+- Answers with no exact fraction (XIRR, CAGR, sin, log on the desktop-only screens, not yet
+  checked): Sean's rule is that each method proves, with whole numbers only, that the true answer
+  lies inside the shown rounded value.
+
 ## Amortization rules (`src/finance/amortization.nova`)
 - **Magnitudes, not signed cash flows.** Principal, payment, extra and lump sums are positive
   money, and rows report positive amounts. To use a TVM payment, which is negative, pass
@@ -648,6 +687,7 @@ scope (the sales tax and auto loan calculators, website batch 1, from Sean's web
 - src/host/web_render.py — the website's HTML for a form and a result (build and browser)
 - src/app/mortgage_screen.nova — the mortgage calculator (M-web2; desktop tab and web page)
 - src/app/loan_view.nova — shared loan views: duration text, yearly rows, chart layout (M-web4)
+- src/check/self_check.nova, loan_check.nova — the 2-of-3 self-check of the website calculators (M-web7)
 - src/app/auto_loan_screen.nova, tip_screen.nova, percentage_screen.nova, sales_tax_screen.nova —
   website batch 1 (M-web4; desktop tabs and web pages)
 - web/ — the website: pages/ (templates), site.css, engine/ (Web Worker, engine core, client,

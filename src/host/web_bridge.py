@@ -11,8 +11,13 @@ JavaScript calls (web/engine/engine-core.js):
     boot()                          -> JSON: {novalang, screens}
     calculate_json(key, inputs)     -> JSON: {ok: true, result, html: {answer, details}, ms}
                                        or {ok: false, error, ms}
-    calculate_page_json(key, inputs) -> JSON: {ok: true, html: {answer, details}, ms}
-                                       or {ok: false, error, ms}
+    calculate_page_json(key, inputs) -> JSON: {ok: true, html: {answer, details}, ms[,
+                                       check_pending]} or {ok: false, error, ms}
+    check_page_json(key, inputs)    -> JSON: {ok: true, html, check_status, check_log, ms}
+A screen with a self-check (app.self_check) also carries `check` (the vote
+and the three methods' results), check_status, and check_log: a JSON text the
+page writes to the browser console when a check isn't verified. Nothing is
+sent anywhere.
 A page only shows the HTML, so calculate_page_json leaves the numbers out:
 JavaScript can't hold an integer past 2^53 exactly, and engine-core refuses
 one rather than round it, so a page answer with a big number (a 17-digit
@@ -81,14 +86,58 @@ def calculate_json(screen_key, inputs_json):
         return json.dumps({"ok": False, "error": str(error), "ms": "{:.1f}".format(app.elapsed_ms(start))})
     ms = "{:.1f}".format(app.elapsed_ms(start))
     answer = {"ok": True, "result": result, "ms": ms}
+    check = app.self_check(screen_key, inputs, result)
+    if check is not None:
+        answer["check"] = check
+        # For the page's console log (on the visitor's device only): text, so
+        # no number passes through JavaScript.
+        answer["check_status"] = check["status"]
+        answer["check_log"] = json.dumps({"screen": screen_key, "inputs": inputs, "status": check["status"],
+                                          "methods": check["methods"], "method_names": check["method_names"]}, sort_keys=True)
     if screen_key in web_render.PAGES:
-        answer["html"] = web_render.render_result(screen_key, result)
+        answer["html"] = web_render.render_result(screen_key, result, check, inputs)
     return json.dumps(answer)
+
+
+# A page's last unchecked result, kept for check_page_json (one per screen).
+_pending = {}
 
 
 def calculate_page_json(screen_key, inputs_json):
-    """calculate_json for a calculator page: the same answer without the
-    numbers, only its HTML (and an error or the time)."""
-    answer = json.loads(calculate_json(screen_key, inputs_json))
-    answer.pop("result", None)
-    return json.dumps(answer)
+    """A calculator page's first answer: its HTML only, no numbers (plus an
+    error or the time). A screen with a self-check answers at once, before
+    the check (Sean, 2027-01-01): check_pending is true, the page shows the
+    answer dimmed as "checking", and check_page_json gives the checked HTML."""
+    inputs = json.loads(inputs_json)
+    start = time.perf_counter()
+    try:
+        result = app.calculate(screen_key, *inputs)
+    except app.CalculationError as error:
+        return json.dumps({"ok": False, "error": str(error), "ms": "{:.1f}".format(app.elapsed_ms(start))})
+    ms = "{:.1f}".format(app.elapsed_ms(start))
+    if screen_key not in app.SELF_CHECK_FIELDS:
+        return json.dumps({"ok": True, "ms": ms, "html": web_render.render_result(screen_key, result)})
+    _pending[screen_key] = (inputs_json, result)
+    return json.dumps({"ok": True, "ms": ms, "check_pending": True, "html": web_render.render_checking(screen_key, result)})
+
+
+def check_page_json(screen_key, inputs_json):
+    """The self-check of a page's answer, as the checked HTML that replaces
+    the dimmed one: {ok, html, check_status, check_log, ms} (ms: the check's
+    time). Uses the result calculate_page_json just made for these inputs,
+    or calculates it again."""
+    inputs = json.loads(inputs_json)
+    start = time.perf_counter()
+    pending = _pending.pop(screen_key, None)
+    if pending is not None and pending[0] == inputs_json:
+        result = pending[1]
+    else:
+        try:
+            result = app.calculate(screen_key, *inputs)
+        except app.CalculationError as error:
+            return json.dumps({"ok": False, "error": str(error), "ms": "{:.1f}".format(app.elapsed_ms(start))})
+    check = app.self_check(screen_key, inputs, result)
+    log = json.dumps({"screen": screen_key, "inputs": inputs, "status": check["status"],
+                      "methods": check["methods"], "method_names": check["method_names"]}, sort_keys=True)
+    return json.dumps({"ok": True, "ms": "{:.1f}".format(app.elapsed_ms(start)), "check_status": check["status"],
+                       "check_log": log, "html": web_render.render_result(screen_key, result, check, inputs)})

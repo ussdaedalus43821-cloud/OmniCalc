@@ -129,6 +129,15 @@ for (const item of reference.cases) {
       fail(label + ": the page answer differs from the desktop's\n  browser: " + JSON.stringify(shown).slice(0, 400));
       continue;
     }
+    if (item.checked_html) {
+      // The answer first shows as "checking"; then its self-check replaces it.
+      const checked = engine.checkPage(item.screen, item.inputs);
+      if (!checked.ok || checked.check_status !== item.check_status || checked.html.answer !== item.checked_html.answer
+          || checked.html.details !== item.checked_html.details) {
+        fail(label + ": the checked page answer differs from the desktop's");
+        continue;
+      }
+    }
     matched += 1;
     continue;
   }

@@ -72,8 +72,9 @@ def render_page(template_path, screen_key):
     for mark in (FORM_MARK, ANSWER_MARK, RESULT_MARK):
         if template.count(mark) != 1:
             raise SystemExit("{} needs exactly one {}".format(template_path, mark))
-    result = app.calculate(screen_key, *app.default_inputs(screen_key))
-    rendered = web_render.render_result(screen_key, result)
+    inputs = app.default_inputs(screen_key)
+    result = app.calculate(screen_key, *inputs)
+    rendered = web_render.render_result(screen_key, result, app.self_check(screen_key, inputs, result), inputs)
     page = template.replace(FORM_MARK, web_render.render_form(screen_key))
     page = page.replace(ANSWER_MARK, rendered["answer"])
     return page.replace(RESULT_MARK, rendered["details"])

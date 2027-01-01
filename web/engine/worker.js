@@ -72,6 +72,8 @@ self.onmessage = async (event) => {
       port.postMessage({ ok: true, value: answer });
     } else if (message.type === "page") {
       port.postMessage({ ok: true, value: started.calculatePage(message.screen, message.inputs) });
+    } else if (message.type === "check") {
+      port.postMessage({ ok: true, value: started.checkPage(message.screen, message.inputs) });
     } else {
       throw new Error("unknown message type " + message.type);
     }
