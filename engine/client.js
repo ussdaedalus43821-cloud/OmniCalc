@@ -43,4 +43,9 @@ class OmniCalcEngine {
   page(screen, inputs) {
     return this.send({ type: "page", screen, inputs });
   }
+
+  // The self-check of the last page answer: {ok, html, check_status, check_log, ms}.
+  check(screen, inputs) {
+    return this.send({ type: "check", screen, inputs });
+  }
 }

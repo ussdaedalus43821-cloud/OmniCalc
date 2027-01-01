@@ -12,7 +12,7 @@
 <main class="calculator">
 <h1>Percentage calculator</h1>
 <div class="layout">
-<section id="answer" class="answer" aria-live="polite"><p>15% of 80 is exactly <strong>12</strong>.</p></section>
+<section id="answer" class="answer" aria-live="polite"><p>15% of 80 is exactly <strong>12</strong>.</p><p class="check check-ok"><span aria-hidden="true">&#10003;</span> Checked three independent ways: all three agree.</p></section>
 <form class="inputs" data-screen="percentage">
 <label for="f-mode">Calculate</label><select id="f-mode" name="mode" data-order="0"><option value="of" selected>What is X% of Y?</option><option value="is_what">X is what % of Y?</option><option value="change">% change from X to Y</option></select><label for="f-x">X</label><span class="signed"><input id="f-x" name="x" data-order="1" inputmode="decimal" autocomplete="off" value="15"><button type="button" class="sign" data-sign-for="f-x" aria-label="Make X negative or positive">&plusmn;</button></span><label for="f-y">Y</label><span class="signed"><input id="f-y" name="y" data-order="2" inputmode="decimal" autocomplete="off" value="80"><button type="button" class="sign" data-sign-for="f-y" aria-label="Make Y negative or positive">&plusmn;</button></span>
 <button type="submit">Calculate</button>

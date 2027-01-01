@@ -141,6 +141,10 @@
       calculatePage(screenKey, inputs) {
         return parseExact(bridge.calculate_page_json(screenKey, JSON.stringify(inputs)));
       },
+      // The self-check of the answer calculatePage just gave, as checked HTML.
+      checkPage(screenKey, inputs) {
+        return parseExact(bridge.check_page_json(screenKey, JSON.stringify(inputs)));
+      },
     };
   }
 

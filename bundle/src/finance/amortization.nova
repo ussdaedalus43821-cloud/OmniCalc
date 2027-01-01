@@ -100,29 +100,43 @@ def checked_inputs(principal, rate, n, payment, extra, lump_sums) {
 # regular, extra, adjustment]; the last row is the final one. `inputs` MUST
 # come from checked_inputs().
 def table_whole(inputs) {
+    return table_core(inputs, true)
+}
+
+# keep_rows false: the totals alone (no rows are built), for a comparison
+# schedule whose rows nobody shows (e.g. the mortgage's plain schedule
+# behind "your extra payments save $X").
+def table_core(inputs, keep_rows) {
     let d = inputs.rate.den * MICRO
     let num_rate = inputs.rate.num
     let balance = inputs.balance
     let regular = inputs.regular
     let periods = inputs.periods
     let rows = []
-    let totals = {paid: 0, interest: 0}
+    let total_paid = 0
+    let total_interest = 0
+    let extra = inputs.extra
+    let lumps = inputs.lumps
+    let payoff = periods
     for period = 1 to periods {
         let interest = money.round_half_up_whole(balance * num_rate, d)
         let due = balance + interest
-        let extra_here = inputs.extra + inputs.lumps[period]
+        let extra_here = extra + lumps[period]
         let scheduled = regular + extra_here
-        let final = scheduled >= due or period == periods
         let paid = scheduled
+        let final = scheduled >= due or period == periods
         if final {
             paid = due
         }
         let principal_part = paid - interest
         balance = balance - principal_part
-        totals["paid"] = totals.paid + paid
-        totals["interest"] = totals.interest + interest
-        append(rows, [period, paid, interest, principal_part, balance, regular, extra_here, paid - scheduled])
+        total_paid = total_paid + paid
+        total_interest = total_interest + interest
+        if keep_rows {
+            append(rows, [period, paid, interest, principal_part, balance, regular, extra_here, paid - scheduled])
+        }
         if final {
+            payoff = period
             break
         }
     }
@@ -132,9 +146,9 @@ def table_whole(inputs) {
         principal: inputs.balance,
         columns: ["period", "payment", "interest", "principal", "balance", "regular", "extra", "adjustment"],
         rows: rows,
-        total_paid: totals.paid,
-        total_interest: totals.interest,
-        payoff_period: len(rows)
+        total_paid: total_paid,
+        total_interest: total_interest,
+        payoff_period: payoff
     }
 }
 
@@ -172,6 +186,12 @@ def run(principal, rate, n, payment, extra, lump_sums) {
 # checked exactly as schedule_with_extra() checks them.
 export def schedule_table(principal, rate, n, payment, extra_principal_per_period, lump_sums) {
     return table_whole(checked_inputs(principal, rate, n, payment, extra_principal_per_period, lump_sums))
+}
+
+# schedule_table's totals (total_paid, total_interest, payoff_period) with
+# rows: [] - the same loop, without building the rows.
+export def schedule_totals(principal, rate, n, payment, extra_principal_per_period, lump_sums) {
+    return table_core(checked_inputs(principal, rate, n, payment, extra_principal_per_period, lump_sums), false)
 }
 
 # A fixed-payment schedule over at most n periods. Returns {rows, totals}:
