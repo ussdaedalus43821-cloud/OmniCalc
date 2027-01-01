@@ -43,13 +43,17 @@ BUDGET_MS = 100
 #   {"rows": [label, ...]}               an editable list of rows; the facade
 #                                        gets a list of lists of strings and
 #                                        `default` is the starting rows
+#   {"signed": True}                     a number box that can be negative;
+#                                        the website adds a +/- button (some
+#                                        phone keypads have no minus key)
 # "summary" items are (result key, label, kind); kinds: "money" (an int at
 # the result's scale), "count", "percent" ({value, scale}), "text", and
 # "decimal" ({value, scale}, e.g. fractional shares), "percent" with no value
 # ({}) shown as "-", and
 # "phrase" ({before, amount, after}: words around a money amount, so the
 # facade decides how a number reads - "saves X" vs "costs X more"; amount
-# may be absent, e.g. "no target in this mode"). The
+# may be absent, e.g. "no target in this mode"; or {before, number, after}
+# with number a {value, scale} decimal, e.g. a percentage). The
 # table and CSV come from the result's columns / column_kinds / rows.
 SCREENS = [
     {
@@ -87,6 +91,68 @@ SCREENS = [
             ("answer_saving", "Extra payments", "phrase"),
             ("loan_amount", "Loan amount", "money"),
             ("total_paid", "Total paid", "money"),
+        ],
+    },
+    {
+        "key": "auto_loan",
+        "title": "Auto loan",
+        "facade": os.path.join("src", "app", "auto_loan_screen.nova"),
+        "fields": [
+            ("price", "Vehicle price", "35,000.00"),
+            ("down", "Down payment", "5,000.00"),
+            ("trade_in", "Trade-in value", "8,000.00"),
+            ("tax", "Sales tax rate (%)", "7"),
+            ("rate", "Interest rate, APR (%)", "6.9"),
+            ("months", "Loan term (months)", "60"),
+        ],
+        "summary": [
+            ("answer_payment", "Monthly payment", "phrase"),
+            ("answer_interest", "Interest", "phrase"),
+            ("answer_total", "Total cost", "phrase"),
+            ("amount_financed", "Amount financed", "money"),
+            ("sales_tax", "Sales tax", "money"),
+        ],
+    },
+    {
+        "key": "tip",
+        "title": "Tip",
+        "facade": os.path.join("src", "app", "tip_screen.nova"),
+        "fields": [
+            ("bill", "Bill", "87.45"),
+            ("tip", "Tip (%)", "18"),
+            ("people", "Number of people", "4"),
+        ],
+        "summary": [
+            ("answer_tip", "Tip", "phrase"),
+            ("answer_total", "Total", "phrase"),
+            ("answer_split", "Split", "phrase"),
+        ],
+    },
+    {
+        "key": "percentage",
+        "title": "Percentage",
+        "facade": os.path.join("src", "app", "percentage_screen.nova"),
+        "fields": [
+            ("mode", "Calculate", "of", {"choices": [("of", "What is X% of Y?"), ("is_what", "X is what % of Y?"), ("change", "% change from X to Y")]}),
+            ("x", "X", "15", {"signed": True}),
+            ("y", "Y", "80", {"signed": True}),
+        ],
+        "summary": [
+            ("answer_result", "Answer", "phrase"),
+            ("result", "Result", "decimal"),
+        ],
+    },
+    {
+        "key": "sales_tax",
+        "title": "Sales tax",
+        "facade": os.path.join("src", "app", "sales_tax_screen.nova"),
+        "fields": [
+            ("price", "Price before tax", "49.99"),
+            ("rate", "Sales tax rate (%)", "7.25"),
+        ],
+        "summary": [
+            ("answer_tax", "Sales tax", "phrase"),
+            ("answer_total", "Total", "phrase"),
         ],
     },
     {
@@ -259,6 +325,8 @@ def format_value(value, kind, scale, grouping=True):
     if kind == "decimal":
         return format_minor(value["value"], value["scale"], grouping)
     if kind == "phrase":
+        if "number" in value:
+            return "".join([value["before"], format_minor(value["number"]["value"], value["number"]["scale"], grouping), value["after"]])
         if "amount" not in value:
             return "".join([value["before"], value["after"]])
         return "".join([value["before"], format_minor(value["amount"], scale, grouping), value["after"]])

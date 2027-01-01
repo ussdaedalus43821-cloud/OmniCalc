@@ -1,0 +1,27 @@
+# module: tip_screen
+# expect: 12
+
+import "../../tools/check.nova" as t
+import "../../src/app/tip_screen.nova" as screen
+
+let r = screen.calculate("87.45", "18", "4")
+t.check("tip = 18% of 87.45 = 15.741, half-up to 15.74", r.tip, 1574)
+t.check("total", r.total, 10319)
+t.check("4 ways: the shares add up to the total exactly", r.rows, [[1, 2579], [2, 2580], [3, 2580], [4, 2580]])
+t.check("the split in words", r.answer_split, {before: "Split 4 ways: 1 person pays ", amount: 2579, after: " and 3 people pay one cent more, so it adds up exactly."})
+t.check("an even split", screen.calculate("100", "20", "3").answer_split, {before: "Split 3 ways, each person pays ", amount: 4000, after: "."})
+t.check("one person: no split line", screen.calculate("100", "20", "1").answer_split, {before: "", after: ""})
+t.check("a half cent rounds up: 15% of 0.10 = 0.015", screen.calculate("0.10", "15", "1").tip, 2)
+t.check("the answer in words", [r.answer_tip, r.answer_total], [{before: "Leave a ", amount: 1574, after: " tip."}, {before: "The total is ", amount: 10319, after: "."}])
+
+def no_people() { screen.calculate("50", "20", "0") }
+t.check_throws("zero people is rejected", no_people, "number of people must be 1-100")
+def negative() { screen.calculate("-50", "20", "2") }
+t.check_throws("a negative bill is rejected", negative, "bill must not be negative")
+
+def huge_bill() { screen.calculate("123456789012345678", "18", "1") }
+t.check_throws("an 18-digit bill gets a plain message", huge_bill, "bill must be at most $1,000,000,000,000")
+def huge_tip() { screen.calculate("10", "101", "1") }
+t.check_throws("a tip above 100% is rejected plainly", huge_tip, "tip must be at most 100%")
+
+t.finish()

@@ -31,6 +31,29 @@ INVALID_CASES = [
     ("debt_payoff", [[["Card", "6,000", "24.99", "150"]], "10", "avalanche"]),
     ("investments", [[["VTI", "10", "150", "195.17", "2025-13-01"]], "2025-10-31"]),
     ("math", ["2 +", "rad", "1", "psi", "Pa", app.load_units_table()]),
+    ("auto_loan", ["10,000", "10,000", "", "0", "5", "60"]),
+    ("tip", ["50", "20", "0"]),
+    ("percentage", ["is_what", "5", "0"]),
+    ("sales_tax", ["10", "7.06255"]),
+    ("auto_loan", ["0.01", "", "", "0", "0", "12"]),
+    ("percentage", ["of", "1000000000000000", "1"]),
+]
+
+# Edge cases Genesis found in PR 19 (percent change below zero and tiny changes).
+EDGE_CASES = [
+    ("percentage", ["change", "-10", "-20"]),
+    ("percentage", ["change", "-10", "-5"]),
+    ("percentage", ["change", "1000000000", "999999999"]),
+    ("percentage", ["of", "0.000001", "0.000001"]),
+]
+
+# Page answers (web_bridge.calculate_page_json), which carry only HTML: these
+# have numbers past 2^53 that a JavaScript number can't hold, so the browser
+# must show them from the page path.
+PAGE_CASES = [
+    ("percentage", ["change", "0.000001", "999999999999999.999999"]),
+    ("percentage", ["of", "999999999999999", "999999999999999"]),
+    ("sales_tax", ["1,000,000,000,000", "99.9999"]),
 ]
 
 
@@ -52,6 +75,7 @@ def cases():
     for key, input_sets in SCREEN_INPUTS.items():
         found.extend((key, list(inputs), "bridge_test") for inputs in input_sets)
     found.extend((key, inputs, "invalid") for key, inputs in INVALID_CASES)
+    found.extend((key, inputs, "edge") for key, inputs in EDGE_CASES)
     found.extend((key, inputs, "zero value") for key, inputs in ZERO_VALUE_CASES)
     return found
 
@@ -65,9 +89,14 @@ def main(argv):
     for key, inputs, kind in cases():
         raw = web_bridge.calculate_json(key, json.dumps(inputs))
         records.append({"screen": key, "kind": kind, "inputs": inputs, "canonical": canonical(raw)})
+    for key, inputs in PAGE_CASES:
+        page = json.loads(web_bridge.calculate_page_json(key, json.dumps(inputs)))
+        if not page["ok"] or "result" in page:
+            raise SystemExit("page case {} {}: {}".format(key, inputs, page))
+        records.append({"screen": key, "kind": "page", "inputs": inputs, "html": page["html"]})
     with open(argv[0], "w", encoding="utf-8") as handle:
         json.dump({"novalang": version, "cases": records}, handle)
-    rejected = sum(1 for record in records if '"ok": false' in record["canonical"])
+    rejected = sum(1 for record in records if "canonical" in record and "\"ok\": false" in record["canonical"])
     print("{} cases on CPython (NovaLang {}), {} of them rejected inputs".format(len(records), version, rejected))
     return 0
 
