@@ -1,7 +1,11 @@
 # src/check/self_check.nova - every website calculator's answer, worked out
 # three independent ways and put to a 2-of-3 vote (Sean, 2027-01-01).
 #
-#   method 1, formula  - the calculator's own result (src/app/*_screen.nova)
+#   method 1, formula  - the calculator's own result (src/app/*_screen.nova),
+#                        read from WHAT THE PAGE SHOWS: every answer sentence,
+#                        fact, table row and chart bar is checked to say the
+#                        same numbers (display_* below), so a shown value
+#                        that disagrees makes method 1 dissent
 #   method 2, replay   - replays the arithmetic step by step
 #   method 3, backward - solves back from the result, or audits it
 #
@@ -55,6 +59,104 @@ def ceil_div(numerator, denominator) {
     return 0 - ((0 - numerator) // denominator)
 }
 
+# ================================================================ display
+# Method 1 reads the result the way the page shows it. These rebuild each
+# sentence's wording from the numbers and require the shown one to match it
+# exactly, so a sentence, a fact, a table or a chart bar that says anything
+# else is caught (Genesis, PR 22 review: a wrong shown sentence got the mark).
+
+def shown_error(what) {
+    return {error: "display: " + what}
+}
+
+def phrase_is(phrase, before, after) {
+    return phrase.before == before and phrase.after == after
+}
+
+# 291 -> "24 years 3 months", written here separately from loan_view.nova.
+def months_words(months) {
+    let words = []
+    let years = months // 12
+    if years == 1 {
+        append(words, "1 year")
+    } else if years > 1 {
+        append(words, str(years) + " years")
+    }
+    let rest = months - years * 12
+    if rest == 1 {
+        append(words, "1 month")
+    } else if rest > 1 {
+        append(words, str(rest) + " months")
+    }
+    return join(words, " ")
+}
+
+# The shown schedule: monthly rows add up to the yearly rows, the yearly rows
+# to the chart, and every regular month pays the shown payment.
+# {interest, months, paid} or {error}.
+def shown_schedule(monthly, yearly, chart, payment, extra, extra_at) {
+    let interest = 0
+    let paid = 0
+    let sums = []
+    let count = 0
+    let rows_count = len(monthly)
+    let year_interest = 0
+    let year_principal = 0
+    let regular = payment + extra
+    for row in monthly {
+        count = count + 1
+        if row[0] != count {
+            return shown_error("month " + str(count) + " is numbered " + str(row[0]))
+        }
+        year_interest = year_interest + row[2]
+        year_principal = year_principal + row[3]
+        if count % 12 == 0 or count == rows_count {
+            append(sums, [(count + 11) // 12, year_interest, year_principal, row[4]])
+            year_interest = 0
+            year_principal = 0
+        }
+        interest = interest + row[2]
+        paid = paid + row[1]
+        if count < rows_count {
+            if row[1] != regular or (extra_at >= 0 and row[extra_at] != extra) {
+                return shown_error("month " + str(count) + " doesn't pay the shown payment")
+            }
+        }
+    }
+    if count == 0 or monthly[count - 1][4] != 0 {
+        return shown_error("the schedule doesn't end at $0.00")
+    }
+    if yearly != sums {
+        return shown_error("the yearly table doesn't add up to the monthly one")
+    }
+    if len(chart.bars) != len(yearly) {
+        return shown_error("the chart has " + str(len(chart.bars)) + " bars for " + str(len(yearly)) + " years")
+    }
+    let peak = 0
+    for y in yearly {
+        if y[1] + y[2] > peak {
+            peak = y[1] + y[2]
+        }
+    }
+    if chart.peak != peak {
+        return shown_error("the chart's scale isn't the largest year")
+    }
+    let base = chart.plot.top + chart.plot.height
+    for i = 0 to len(yearly) - 1 {
+        let bar = chart.bars[i]
+        let y = yearly[i]
+        let lower_height = (2 * y[2] * chart.plot.height + peak) // (2 * peak)
+        let total_height = (2 * (y[1] + y[2]) * chart.plot.height + peak) // (2 * peak)
+        if bar.label != "Year " + str(y[0]) or bar.lower.amount != y[2] or bar.upper.amount != y[1] {
+            return shown_error("chart bar " + str(i + 1) + " doesn't show year " + str(y[0]))
+        }
+        if bar.lower.height != lower_height or bar.upper.height != total_height - lower_height or bar.lower.y != base - lower_height or bar.upper.y != base - total_height {
+            return shown_error("chart bar " + str(i + 1) + " isn't drawn to scale")
+        }
+    }
+    return {interest: interest, months: count, paid: paid}
+}
+
 # ================================================================ loans
 
 def loan_terms(rate, months) {
@@ -63,8 +165,8 @@ def loan_terms(rate, months) {
 
 # Methods 2 and 3 for a level-payment loan: {payment, interest, months} of
 # the schedule with `extra` a month, plus the plain schedule when extra > 0.
-def loan_method(method, principal, terms, extra, guess, shown) {
-    let found = loans.find_payment(method, principal, terms.k, terms.d, terms.n, guess)
+def loan_method(method, principal, terms, extra, shown) {
+    let found = loans.find_payment(method, principal, terms.k, terms.d, terms.n)
     if "error" in found {
         return found
     }
@@ -94,6 +196,42 @@ def loan_method(method, principal, terms, extra, guess, shown) {
     return {payment: found.payment, interest: main.interest, months: main.months, saved: saved}
 }
 
+def display_mortgage(result, principal, extra) {
+    let payment = result.answer_payment.amount
+    let interest = result.answer_interest.amount
+    let months = result.payoff_period
+    if not phrase_is(result.answer_payment, "Your monthly payment is ", ".") {
+        return shown_error("the payment sentence")
+    }
+    if not phrase_is(result.answer_interest, "You'll pay ", " in interest, and the loan is paid off in " + months_words(months) + ".") {
+        return shown_error("the interest sentence")
+    }
+    let schedule = shown_schedule(result.extra_tables[0].rows, result.rows, result.chart, payment, extra, 5)
+    if "error" in schedule {
+        return schedule
+    }
+    if schedule.interest != interest or schedule.months != months {
+        return shown_error("the schedule doesn't total the shown interest and payoff")
+    }
+    if result.loan_amount != principal or result.total_paid != schedule.paid {
+        return shown_error("the loan amount or total paid")
+    }
+    let saved = {interest: 0, months: 0}
+    if extra > 0 {
+        saved = {interest: result.answer_saving.amount, months: result.saving_months}
+        if saved.months > 0 {
+            if not phrase_is(result.answer_saving, "Your extra payments pay it off " + months_words(saved.months) + " sooner and save ", " in interest.") {
+                return shown_error("the saving sentence")
+            }
+        } else if not phrase_is(result.answer_saving, "Your extra payments save ", " in interest, but the loan is still paid off in the same month.") {
+            return shown_error("the saving sentence")
+        }
+    } else if "amount" in result.answer_saving or result.answer_saving.before != "" or result.answer_saving.after != "" {
+        return shown_error("a saving sentence with no extra payments")
+    }
+    return {payment: payment, saved_interest: saved.interest, interest: interest, months: months, saved_months: saved.months}
+}
+
 def mortgage_methods(typed, result) {
     let price = inputs.limited_amount(typed[0], "home price")
     let down = inputs.limited_amount(blank_is_zero(typed[1]), "down payment")
@@ -103,15 +241,9 @@ def mortgage_methods(typed, result) {
     let principal = price.minor - down.minor
     let terms = loan_terms(monthly, years * 12)
     let shown = {monthly: result.extra_tables[0].rows, yearly: result.rows, extra_at: 5, adjustment_at: 6}
-    let methods = [{
-        payment: result.payment,
-        saved_interest: result.saving_interest,
-        interest: result.total_interest,
-        months: result.payoff_period,
-        saved_months: result.saving_months
-    }]
+    let methods = [display_mortgage(result, principal, extra.minor)]
     for method in [2, 3] {
-        let m = loan_method(method, principal, terms, extra.minor, result.payment, shown)
+        let m = loan_method(method, principal, terms, extra.minor, shown)
         if "error" in m {
             append(methods, m)
         } else {
@@ -119,6 +251,32 @@ def mortgage_methods(typed, result) {
         }
     }
     return methods
+}
+
+def display_auto_loan(result, price) {
+    let payment = result.answer_payment.amount
+    let interest = result.answer_interest.amount
+    let months = result.payoff_period
+    if not phrase_is(result.answer_payment, "Your monthly payment is ", ".") {
+        return shown_error("the payment sentence")
+    }
+    if not phrase_is(result.answer_interest, "You'll pay ", " in interest over " + months_words(months) + ".") {
+        return shown_error("the interest sentence")
+    }
+    if not phrase_is(result.answer_total, "The car costs ", " in all, counting sales tax and interest.") {
+        return shown_error("the total cost sentence")
+    }
+    let schedule = shown_schedule(result.extra_tables[0].rows, result.rows, result.chart, payment, 0, -1)
+    if "error" in schedule {
+        return schedule
+    }
+    if schedule.interest != interest or schedule.months != months {
+        return shown_error("the schedule doesn't total the shown interest and payoff")
+    }
+    if result.answer_total.amount != price + result.sales_tax + interest {
+        return shown_error("the total cost isn't price + tax + interest")
+    }
+    return {payment: payment, tax: result.sales_tax, financed: result.amount_financed, interest: interest, months: months, total_cost: result.answer_total.amount}
 }
 
 def auto_loan_methods(typed, result) {
@@ -130,14 +288,7 @@ def auto_loan_methods(typed, result) {
     let months = inputs.count(typed[5], "loan term in months", 1, 120)
     let terms = loan_terms(monthly, months)
     let shown = {monthly: result.extra_tables[0].rows, yearly: result.rows, extra_at: -1, adjustment_at: 5}
-    let methods = [{
-        payment: result.payment,
-        tax: result.sales_tax,
-        financed: result.amount_financed,
-        interest: result.total_interest,
-        months: result.payoff_period,
-        total_cost: result.answer_total.amount
-    }]
+    let methods = [display_auto_loan(result, price.minor)]
     for method in [2, 3] {
         let tax = 0
         if method == 2 {
@@ -146,7 +297,7 @@ def auto_loan_methods(typed, result) {
             tax = half_up_3((price.minor - trade.minor) * tax_micro, MICRO)
         }
         let financed = price.minor + tax - down.minor - trade.minor
-        let m = loan_method(method, financed, terms, 0, result.payment, shown)
+        let m = loan_method(method, financed, terms, 0, shown)
         if "error" in m {
             append(methods, m)
         } else {
@@ -173,15 +324,59 @@ def sorted_ascending(items) {
     return out
 }
 
+def people_words(n, one, many) {
+    if n == 1 {
+        return "1 " + one
+    }
+    return str(n) + " " + many
+}
+
+def display_tip(result, people) {
+    if not phrase_is(result.answer_tip, "Leave a ", " tip.") or not phrase_is(result.answer_total, "The total is ", ".") {
+        return shown_error("the tip or total sentence")
+    }
+    let shares = []
+    let added = 0
+    let count = 0
+    for row in result.rows {
+        count = count + 1
+        if row[0] != count {
+            return shown_error("the split table's numbering")
+        }
+        append(shares, row[1])
+        added = added + row[1]
+    }
+    if count != people or added != result.answer_total.amount {
+        return shown_error("the split table doesn't add up to the total")
+    }
+    let sentence = result.answer_split
+    if people == 1 {
+        if "amount" in sentence or sentence.before != "" or sentence.after != "" {
+            return shown_error("a split sentence for one person")
+        }
+    } else {
+        let more = 0
+        for share in shares {
+            if share != shares[0] {
+                more = more + 1
+            }
+        }
+        if more == 0 {
+            if sentence.amount != shares[0] or not phrase_is(sentence, "Split " + str(people) + " ways, each person pays ", ".") {
+                return shown_error("the split sentence")
+            }
+        } else if sentence.amount != shares[0] or not phrase_is(sentence, "Split " + str(people) + " ways: " + people_words(people - more, "person pays", "people pay") + " ", " and " + people_words(more, "person pays", "people pay") + " one cent more, so it adds up exactly.") {
+            return shown_error("the split sentence")
+        }
+    }
+    return {tip: result.answer_tip.amount, total: result.answer_total.amount, shares: shares}
+}
+
 def tip_methods(typed, result) {
     let bill = inputs.limited_amount(typed[0], "bill")
     let tip_micro = inputs.limited_percent_micro(typed[1], "tip")
     let people = inputs.count(typed[2], "number of people", 1, 100)
-    let shown = []
-    for row in result.rows {
-        append(shown, row[1])
-    }
-    let methods = [{tip: result.tip, total: result.total, shares: shown}]
+    let methods = [display_tip(result, people)]
     # Method 2: person i pays the cents between i/N and (i-1)/N of the total.
     let tip2 = half_up_2(bill.minor * tip_micro, MICRO)
     let total2 = bill.minor + tip2
@@ -207,12 +402,24 @@ def tip_methods(typed, result) {
     return methods
 }
 
+def display_sales_tax(result, price) {
+    if not phrase_is(result.answer_tax, "The sales tax is ", ".") or not phrase_is(result.answer_total, "You'll pay ", " in total.") {
+        return shown_error("the tax or total sentence")
+    }
+    let tax = result.answer_tax.amount
+    let total = result.answer_total.amount
+    if result.rows != [["Price", price], ["Sales tax", tax], ["Total", total]] {
+        return shown_error("the details table")
+    }
+    return {tax: tax, total: total}
+}
+
 def sales_tax_methods(typed, result) {
     let price = inputs.limited_amount(typed[0], "price")
     let rate_micro = inputs.limited_percent_micro(typed[1], "sales tax rate")
     let tax2 = half_up_2(price.minor * rate_micro, MICRO)
     let tax3 = half_up_3(price.minor * rate_micro, MICRO)
-    return [{tax: result.tax, total: result.total}, {tax: tax2, total: price.minor + tax2}, {tax: tax3, total: price.minor + tax3}]
+    return [display_sales_tax(result, price.minor), {tax: tax2, total: price.minor + tax2}, {tax: tax3, total: price.minor + tax3}]
 }
 
 # ================================================================ percentage
@@ -220,15 +427,60 @@ def sales_tax_methods(typed, result) {
 let SIGNIFICANT = 6
 let MAX_SCALE = 6
 
-# The answer as top / bottom (bottom > 0) and its direction, by mode.
-def percentage_fraction(typed) {
-    let x = parse.decimal(typed[1], 6, "X")
-    let y = parse.decimal(typed[2], 6, "Y")
-    let unit = 1000000
-    if typed[0] == "of" {
-        return {top: x * y, bottom: unit * unit * 100, direction: ""}
+# Method 1 as shown: the sentence, the Result fact and the details table.
+def display_percentage(typed, result) {
+    let xs = trim(typed[1])
+    let ys = trim(typed[2])
+    let answer = result.answer_result
+    let shown = result.result
+    let signed = shown.value
+    let how = "about "
+    if result.exact {
+        how = "exactly "
     }
-    if typed[0] == "is_what" {
+    let direction = ""
+    if typed[0] == "of" {
+        if not ("number" in answer) or answer.number != shown or not phrase_is(answer, xs + "% of " + ys + " is " + how, ".") {
+            return shown_error("the answer sentence")
+        }
+    } else if typed[0] == "is_what" {
+        if not ("number" in answer) or answer.number != shown or not phrase_is(answer, xs + " is " + how, "% of " + ys + ".") {
+            return shown_error("the answer sentence")
+        }
+    } else if "number" in answer {
+        let size = answer.number
+        if size.scale != shown.scale or size.value != abs(shown.value) or size.value == 0 {
+            return shown_error("the answer sentence's number")
+        }
+        if phrase_is(answer, "From " + xs + " to " + ys + " is " + how, "% increase.") and shown.value > 0 {
+            direction = "increase"
+        } else if phrase_is(answer, "From " + xs + " to " + ys + " is " + how, "% decrease.") and shown.value < 0 {
+            direction = "decrease"
+        } else {
+            return shown_error("the answer sentence's direction")
+        }
+    } else {
+        if not phrase_is(answer, "From " + xs + " to " + ys + " is no change.", "") or shown.value != 0 or not result.exact {
+            return shown_error("the no-change sentence")
+        }
+        direction = "none"
+    }
+    let rows = result.rows
+    if len(rows) != 3 or rows[0][0] != "X" or rows[1][0] != "Y" or rows[2] != ["Result", shown] {
+        return shown_error("the details table")
+    }
+    if rows[0][1] != {value: parse.decimal(typed[1], 6, "X"), scale: 6} or rows[1][1] != {value: parse.decimal(typed[2], 6, "Y"), scale: 6} {
+        return shown_error("the details table's X and Y")
+    }
+    return {value: signed, scale: shown.scale, exact: result.exact, direction: direction}
+}
+
+# Method 2's fraction, by mode, with the direction from comparing Y to X.
+def fraction_by_mode(mode, x, y) {
+    if mode == "of" {
+        return {top: x * y, bottom: 100000000000000, direction: ""}
+    }
+    if mode == "is_what" {
         if y < 0 {
             return {top: 0 - x * 100, bottom: 0 - y, direction: ""}
         }
@@ -243,15 +495,53 @@ def percentage_fraction(typed) {
     return {top: (y - x) * 100, bottom: abs(x), direction: direction}
 }
 
-# Method 2: long division, digit by digit.
+# Method 3's fraction, written another way: percent = 100 * part / whole
+# with the sign moved onto the part, and a change's direction read from
+# the sign of the part rather than by comparing X and Y.
+def fraction_by_parts(mode, x, y) {
+    let part = 0
+    let whole = 1
+    if mode == "of" {
+        part = x * y
+        whole = pow(10, 14)
+    } else if mode == "is_what" {
+        part = 100 * x
+        whole = y
+    } else {
+        part = 100 * y - 100 * x
+        whole = x
+        if whole < 0 {
+            whole = 0 - whole
+        }
+    }
+    if whole < 0 {
+        part = 0 - part
+        whole = 0 - whole
+    }
+    let direction = ""
+    if mode == "change" {
+        direction = "none"
+        if part > 0 {
+            direction = "increase"
+        }
+        if part < 0 {
+            direction = "decrease"
+        }
+    }
+    return {top: part, bottom: whole, direction: direction}
+}
+
+# Method 2: long division, digit by digit. Exact when the remainder runs out
+# within 6 decimals; otherwise rounded half-up at 6 decimals, unless that is
+# 0, when the digits go on to 6 significant ones.
 def percentage_long_division(f) {
     let negative = f.top < 0
     let remainder = abs(f.top) % f.bottom
     let value = abs(f.top) // f.bottom
     let scale = 0
-    let first_nonzero = {at: -1}
+    let first_digit_at = -1
     if value > 0 {
-        first_nonzero["at"] = 0
+        first_digit_at = 0
     }
     let answer = {}
     while true {
@@ -259,14 +549,18 @@ def percentage_long_division(f) {
             answer = {value: value, scale: scale, exact: true}
             break
         }
-        # Enough digits? 6 decimals, or 6 significant digits when those are all 0.
-        let enough = scale >= MAX_SCALE and (value > 0 or first_nonzero.at >= 0)
-        if first_nonzero.at > 0 {
-            enough = scale >= MAX_SCALE and scale >= first_nonzero.at + SIGNIFICANT - 1
-        }
-        if enough {
+        if scale == MAX_SCALE {
             let next_digit = (remainder * 10) // f.bottom
-            if next_digit >= 5 {
+            if first_digit_at >= 0 or next_digit >= 5 {
+                if next_digit >= 5 {
+                    value = value + 1
+                }
+                answer = {value: value, scale: scale, exact: false}
+                break
+            }
+        }
+        if scale > MAX_SCALE and first_digit_at > 0 and scale == first_digit_at + SIGNIFICANT - 1 {
+            if (remainder * 10) // f.bottom >= 5 {
                 value = value + 1
             }
             answer = {value: value, scale: scale, exact: false}
@@ -277,8 +571,8 @@ def percentage_long_division(f) {
         remainder = remainder % f.bottom
         value = value * 10 + digit
         scale = scale + 1
-        if digit > 0 and first_nonzero.at < 0 {
-            first_nonzero["at"] = scale
+        if digit > 0 and first_digit_at < 0 {
+            first_digit_at = scale
         }
     }
     if negative {
@@ -333,8 +627,8 @@ def percentage_by_factors(f) {
     if at_six != 0 {
         return {value: at_six, scale: MAX_SCALE, exact: false, direction: f.direction}
     }
-    # Fewer than 6 significant digits at 6 decimals: the scale where
-    # |top / bottom| * 10^s first reaches 10^(SIGNIFICANT - 1).
+    # 0 at 6 decimals: the scale where |top / bottom| * 10^s first reaches
+    # 10^(SIGNIFICANT - 1), i.e. 6 significant digits.
     let s = MAX_SCALE + 1
     while abs(f.top) * pow(10, s) < pow(10, SIGNIFICANT - 1) * f.bottom {
         s = s + 1
@@ -346,11 +640,12 @@ def percentage_by_factors(f) {
 }
 
 def percentage_methods(typed, result) {
-    let f = percentage_fraction(typed)
+    let x = parse.decimal(typed[1], 6, "X")
+    let y = parse.decimal(typed[2], 6, "Y")
     return [
-        {value: result.result.value, scale: result.result.scale, exact: result.exact, direction: result.direction},
-        percentage_long_division(f),
-        percentage_by_factors(f)
+        display_percentage(typed, result),
+        percentage_long_division(fraction_by_mode(typed[0], x, y)),
+        percentage_by_factors(fraction_by_parts(typed[0], x, y))
     ]
 }
 

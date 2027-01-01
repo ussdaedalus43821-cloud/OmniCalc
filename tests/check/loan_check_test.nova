@@ -20,18 +20,17 @@ let agree = {two: 0, three: 0}
 for l in loans_tried {
     let expected = tvm_payment(l[0], l[1], l[2])
     let d = 12 * rates.MICRO
-    if loans.find_payment(2, l[0], l[1], d, l[2], expected).payment == expected {
+    if loans.find_payment(2, l[0], l[1], d, l[2]).payment == expected {
         agree["two"] = agree.two + 1
     }
-    # Method 3 starts from a poor guess (1 cent) and must still find it.
-    if loans.find_payment(3, l[0], l[1], d, l[2], 1).payment == expected {
+    if loans.find_payment(3, l[0], l[1], d, l[2]).payment == expected {
         agree["three"] = agree.three + 1
     }
 }
 t.check("replay finds tvm's payment on all 6 loans", agree.two, 6)
-t.check("backward finds it too, from a 1-cent guess", agree.three, 6)
-t.check("replay from a far-off guess", loans.find_payment(2, 32000000, 65000, 12000000, 360, 9999999).payment, 202262)
-t.check("no interest: principal / n, half-up", [loans.find_payment(2, 100, 0, 12000000, 3, 0), loans.find_payment(3, 101, 0, 12000000, 2, 0)], [{payment: 33}, {payment: 51}])
+t.check("backward finds it too, on its own", agree.three, 6)
+t.check("neither method is given the calculator's payment", [loans.find_payment(2, 32000000, 65000, 12000000, 360), loans.find_payment(3, 32000000, 65000, 12000000, 360)], [{payment: 202262}, {payment: 202262}])
+t.check("no interest: principal / n, half-up", [loans.find_payment(2, 100, 0, 12000000, 3), loans.find_payment(3, 101, 0, 12000000, 2)], [{payment: 33}, {payment: 51}])
 let replayed = loans.replay_totals(32000000, 65000, 12000000, 360, 202262, 0)
 t.check("replay totals match the mortgage example", [replayed.interest, replayed.months], [40814064, 360])
 let backward = loans.principal_totals(32000000, 65000, 12000000, 360, 202262, 0)

@@ -1,5 +1,5 @@
 # module: self_check
-# expect: 22
+# expect: 33
 #
 # The 2-of-3 self-check: every website calculator verifies on typical and
 # edge inputs, and breaking each method in turn (faults) gives the right
@@ -84,9 +84,53 @@ t.check("vote: methods 2 and 3 outvote the formula", sc.vote([{a: 9}, {a: 1}, {a
 let shown = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
 shown.extra_tables[0].rows[10][2] = shown.extra_tables[0].rows[10][2] + 1
 let audited = sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], shown, [])
-t.check("one wrong cent in month 11's interest: the audit dissents", [audited.status, audited.outvoted, audited.methods[2]], ["majority", 3, {error: "audit: month 11 shows interest 171729, not 171728"}])
+t.check("one wrong cent in month 11's interest: the shown schedule and the audit both dissent, so no number", [audited.status, audited.methods[0], audited.methods[2]], ["failed", {error: "display: the yearly table doesn't add up to the monthly one"}, {error: "audit: month 11 shows interest 171729, not 171728"}])
 let yearly = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
 yearly.rows[4][1] = yearly.rows[4][1] + 1
-t.check("a yearly row that doesn't add up: the audit dissents", sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], yearly, []).methods[2], {error: "audit: the yearly table doesn't add up to the monthly one"})
+t.check("a yearly row that doesn't add up: both dissent", [sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], yearly, []).methods[0], sc.verify("mortgage", ["400,000", "80,000", "6.5", "30", ""], yearly, []).methods[2]], [{error: "display: the yearly table doesn't add up to the monthly one"}, {error: "audit: the yearly table doesn't add up to the monthly one"}])
+
+# What the page SHOWS is method 1 (Genesis, PR 22 review): change any shown
+# value and method 1 dissents, so the mark never covers a wrong sentence.
+def tampered(screen, typed, result) {
+    let outcome = sc.verify(screen, typed, result, [])
+    return [outcome.status, outcome.outvoted]
+}
+let tip_shown = tip.calculate("87.45", "18", "4")
+tip_shown.answer_tip.amount = 1575
+t.check("tip sentence a cent off: outvoted", tampered("tip", ["87.45", "18", "4"], tip_shown), ["majority", 1])
+let split_shown = tip.calculate("87.45", "18", "4")
+split_shown.answer_split.after = " and 2 people pay one cent more, so it adds up exactly."
+t.check("tip split sentence miscounted: outvoted", tampered("tip", ["87.45", "18", "4"], split_shown), ["majority", 1])
+let tax_shown = sales_tax.calculate("49.99", "7.25")
+tax_shown.rows[1][1] = 363
+t.check("sales tax details table a cent off: outvoted", tampered("sales_tax", ["49.99", "7.25"], tax_shown), ["majority", 1])
+let total_shown = sales_tax.calculate("49.99", "7.25")
+total_shown.answer_total.amount = 5362
+t.check("sales tax total sentence a cent off: outvoted", tampered("sales_tax", ["49.99", "7.25"], total_shown), ["majority", 1])
+let turned = percentage.calculate("change", "-10", "-20")
+turned.answer_result.after = "% increase."
+t.check("percent change direction word reversed: outvoted", tampered("percentage", ["change", "-10", "-20"], turned), ["majority", 1])
+let loosened = percentage.calculate("of", "15", "80")
+loosened.answer_result.before = "15% of 80 is about "
+t.check("exactly changed to about: outvoted", tampered("percentage", ["of", "15", "80"], loosened), ["majority", 1])
+let charted = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
+charted.chart.bars[3].upper.amount = charted.chart.bars[3].upper.amount + 1
+t.check("a mortgage chart amount a cent off: outvoted", tampered("mortgage", ["400,000", "80,000", "6.5", "30", ""], charted), ["majority", 1])
+let drawn = auto_loan.calculate("35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60")
+drawn.chart.bars[0].lower.height = drawn.chart.bars[0].lower.height + 1
+t.check("an auto loan chart bar drawn off scale: outvoted", tampered("auto_loan", ["35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60"], drawn), ["majority", 1])
+let worded = mortgage.calculate("400,000", "80,000", "6.5", "30", "")
+worded.answer_interest.after = " in interest, and the loan is paid off in 29 years."
+t.check("the payoff time in words wrong: outvoted", tampered("mortgage", ["400,000", "80,000", "6.5", "30", ""], worded), ["majority", 1])
+let fact = auto_loan.calculate("35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60")
+fact.amount_financed = fact.amount_financed + 1
+t.check("the auto loan's amount-financed fact a cent off: outvoted", tampered("auto_loan", ["35,000.00", "5,000.00", "8,000.00", "7", "6.9", "60"], fact), ["majority", 1])
+
+# Small percentages no longer raise a false warning (Genesis, PR 22 review).
+let small = []
+for c in [["is_what", "1", "3000"], ["is_what", "1", "200000000"], ["change", "3000", "3001"], ["change", "-3000", "-3001"]] {
+    append(small, run("percentage", c, []).status)
+}
+t.check("1 is what % of 3000, of 200,000,000, 3000 to 3001: verified", small, ["verified", "verified", "verified", "verified"])
 
 t.finish()

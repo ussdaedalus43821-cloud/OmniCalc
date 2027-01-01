@@ -532,15 +532,21 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
 - `src/check/self_check.nova` works out every answer of the five website calculators (mortgage,
   auto loan, tip, sales tax, percentage) three independent ways and votes on the headline numbers,
   compared exactly:
-  - method 1, **formula**: the calculator's own result;
+  - method 1, **formula**: the calculator's own result, read from **what the page shows**: every
+    answer sentence (rebuilt word for word from its numbers), fact, table row and chart bar must
+    agree, or method 1 dissents (Genesis, PR 22 review: a wrong shown sentence got the mark);
   - method 2, **replay**: steps through the arithmetic (loans: replays the exact balance with
     proved integer bounds to find the payment, then the schedule cent by cent; percentage: long
     division digit by digit; tip split: each person's slice of the total);
   - method 3, **backward**: solves back from the result (loans: present value from the last
     payment back, then an audit of every shown monthly and yearly row; percentage: whether the
     reduced denominator is 2^a 5^b; tip split: the largest share and who pays it).
-- Methods 2 and 3 share no formula code with the calculator or each other (each has its own
-  half-up copy); they share only the input parsing. All exact integers, no float tolerances.
+- Methods 2 and 3 share no formula code with the calculator or each other: each has its own half-up
+  copy, its own way to build a percentage's fraction, and its own way to solve a loan's payment
+  (replay: p* = principal x G / S built month by month; backward: p* = principal / A, the present
+  value of 1 a month built from the last month back), neither starting from the calculator's
+  payment. They share only the input parsing and rate conversion. All exact integers, no float
+  tolerances.
 - 3 agree: **verified**, a small mark under the answer. 2 agree: **majority**, the majority answer
   with a warning (when the formula is the one outvoted, only the agreed headline numbers show, not
   its tables or chart). None agree: **failed**, no number, only an error. A method that can't
