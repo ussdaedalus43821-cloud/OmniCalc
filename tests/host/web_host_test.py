@@ -1,0 +1,158 @@
+"""The website's host side keeps the bridge contract: no math outside NovaLang.
+
+Run: python3 -m unittest discover -s tests/host -p "*_test.py" -t .
+
+- src/host/web_bridge.py (the Python the browser runs) does no arithmetic at
+  all, checked the same way as app.py.
+- web/engine/*.js and the test page's script do no arithmetic: after
+  comments and strings are removed, none of - * / % (or ++ -- += -= *= /= %=),
+  Math., Number(, parseInt, parseFloat, BigInt(, toFixed, template strings or
+  regex literals may appear. `+` is allowed because it joins strings; a
+  reviewer checks that no `+` adds numbers.
+- tools/build_web.py bundles exactly the desktop's calculation files, byte for
+  byte, with the pinned NovaLang, and pins Pyodide from web/package.json.
+"""
+
+import ast
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, REPO_ROOT)
+
+from src.host import nova_runtime, web_bridge  # noqa: E402
+from tests.host.bridge_test import is_string_concatenation  # noqa: E402
+from tools import build_web  # noqa: E402
+
+WEB_DIR = os.path.join(REPO_ROOT, "web")
+JS_FILES = ["engine/engine-core.js", "engine/worker.js", "engine/client.js"]
+FORBIDDEN_JS = ["++", "--", "+=", "-=", "*=", "/=", "%=", "-", "*", "/", "%", "`",
+                "Math.", "Number(", "parseInt", "parseFloat", "BigInt(", "toFixed"]
+
+
+def strip_js(source):
+    """JavaScript with comments removed and every '...' / "..." string emptied."""
+    out = []
+    i = 0
+    while i < len(source):
+        pair = source[i:i + 2]
+        if pair == "//":
+            end = source.find("\n", i)
+            i = len(source) if end < 0 else end
+        elif pair == "/*":
+            end = source.find("*/", i + 2)
+            i = len(source) if end < 0 else end + 2
+        elif source[i] in "'\"":
+            quote = source[i]
+            i += 1
+            while i < len(source) and source[i] != quote:
+                i += 2 if source[i] == "\\" else 1
+            i += 1
+            out.append(quote + quote)
+        else:
+            out.append(source[i])
+            i += 1
+    return "".join(out)
+
+
+def inline_scripts(html):
+    return [body for attributes, body in re.findall(r"<script([^>]*)>(.*?)</script>", html, re.S) if "src=" not in attributes]
+
+
+class WebHostTest(unittest.TestCase):
+    def test_web_bridge_does_no_arithmetic(self):
+        with open(web_bridge.__file__, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read())
+        arithmetic = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)
+        offenders = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, arithmetic):
+                if isinstance(node.op, ast.Add) and is_string_concatenation(node):
+                    continue
+                offenders.append("line {}".format(node.lineno))
+        self.assertEqual(offenders, [], "arithmetic in web_bridge.py breaks the bridge contract")
+
+    def test_the_js_checker_catches_arithmetic(self):
+        self.assertIn("*", strip_js("const x = a * b;"))
+        self.assertNotIn("*", strip_js("const x = '*'; /* a * b */ // c * d"))
+        self.assertIn("-", strip_js('const x = "a\\"" - 1;'))
+
+    def test_web_javascript_does_no_arithmetic(self):
+        sources = {}
+        for name in JS_FILES:
+            with open(os.path.join(WEB_DIR, name), encoding="utf-8") as handle:
+                sources[name] = handle.read()
+        with open(os.path.join(WEB_DIR, "test.html"), encoding="utf-8") as handle:
+            for number, script in enumerate(inline_scripts(handle.read())):
+                sources["test.html script {}".format(number)] = script
+        self.assertIn("test.html script 0", sources)
+        offenders = []
+        for name, source in sources.items():
+            code = strip_js(source)
+            for token in FORBIDDEN_JS:
+                if token in code:
+                    offenders.append("{}: {!r}".format(name, token))
+        self.assertEqual(offenders, [], "arithmetic in the web host breaks the bridge contract")
+
+    def test_build_bundles_the_desktop_files_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            out = os.path.join(scratch, "dist")
+            manifest, config = build_web.build(out, "cdn")
+            paths = [entry["path"] for entry in manifest["files"]]
+            self.assertEqual(paths, build_web.bundle_paths())
+            for directory, _, names in os.walk(os.path.join(REPO_ROOT, "src")):
+                for name in names:
+                    if name.endswith(".nova"):
+                        relative = os.path.relpath(os.path.join(directory, name), REPO_ROOT).replace(os.sep, "/")
+                        self.assertIn(relative, paths)
+            for entry in manifest["files"]:
+                with open(os.path.join(REPO_ROOT, entry["path"]), "rb") as handle:
+                    original = handle.read()
+                with open(os.path.join(out, "bundle", entry["path"]), "rb") as handle:
+                    self.assertEqual(handle.read(), original, entry["path"])
+                self.assertEqual(entry["sha256"], hashlib.sha256(original).hexdigest())
+            self.assertIn("vendor/Nova_Lang/novalang.py", paths)
+            self.assertIn("vendor/Nova_Lang/tools/nova-typecheck.py", paths)
+            self.assertEqual(manifest["novalang_version"], nova_runtime.PINNED_VERSION)
+            self.assertEqual(manifest["novalang_commit"], nova_runtime.PINNED_COMMIT)
+            with open(os.path.join(WEB_DIR, "package.json"), encoding="utf-8") as handle:
+                pinned = json.load(handle)["devDependencies"]["pyodide"]
+            self.assertRegex(pinned, r"^\d+\.\d+\.\d+$", "pin an exact Pyodide release")
+            self.assertEqual(config["pyodide_version"], pinned)
+            self.assertEqual(config["pyodide_index_url"], "https://cdn.jsdelivr.net/pyodide/v{}/full/".format(pinned))
+            for name in build_web.PAGE_FILES:
+                self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
+
+    def test_build_refuses_to_replace_a_folder_that_is_not_a_build(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            with open(os.path.join(scratch, "keep.txt"), "w", encoding="utf-8") as handle:
+                handle.write("not a build")
+            with self.assertRaises(SystemExit):
+                build_web.build(scratch, "cdn")
+            self.assertTrue(os.path.isfile(os.path.join(scratch, "keep.txt")))
+
+    def test_describe_matches_the_desktop_screens(self):
+        booted = json.loads(web_bridge.boot())
+        self.assertEqual(booted["novalang"], nova_runtime.PINNED_VERSION)
+        self.assertEqual([screen["key"] for screen in booted["screens"]], web_bridge.app.SCREEN_KEYS)
+        for screen in booted["screens"]:
+            defaults = [field["default"] for field in screen["fields"]]
+            self.assertEqual(defaults, web_bridge.app.default_inputs(screen["key"]))
+
+    def test_calculate_json_matches_app_calculate(self):
+        inputs = web_bridge.app.default_inputs("amortization")
+        answer = json.loads(web_bridge.calculate_json("amortization", json.dumps(inputs)))
+        self.assertTrue(answer["ok"])
+        self.assertEqual(answer["result"], web_bridge.app.calculate("amortization", *inputs))
+        rejected = json.loads(web_bridge.calculate_json("amortization", json.dumps(["abc", "6.5", "360", "0"])))
+        self.assertEqual(rejected["ok"], False)
+        self.assertEqual(rejected["error"], 'parse: principal "abc" is not a number')
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -26,7 +26,7 @@ The facts below come from `ussdaedalus43821-cloud/Nova_Lang` at commit `02eabdb`
 
 | # | Question | Status | Decision |
 |---|---|---|---|
-| 1 | Target platforms | **Resolved** | Python-hosted desktop app. Web/mobile out of scope for v1. |
+| 1 | Target platforms | **Resolved**, revised 2027-01-01 | Python-hosted desktop app. Mobile apps out of scope. **Revised 2027-01-01 (Sean):** OmniCalc also becomes a free calculator website, with the same NovaLang engine running in the browser on Pyodide (see `CLAUDE.md` "Web host"). A JavaScript port of the interpreter and a calculation server were considered and not chosen. |
 | 2 | How much is NovaLang | **Resolved** | All calculation logic in NovaLang. The Python host handles only UI, file I/O, CSV, datetime parsing/formatting and process launch. |
 | 3 | UI toolkit | **Resolved** | Tkinter. No pygame. A terminal harness exists for debugging only, not as a product mode. |
 | 4 | Money / decimal / rounding | **Resolved** | Integer minor units with a currency scale, end to end. Rates are integer micro-units (1e-6 of a fraction: 6.5% = `65000`). Periodic rate = annual / periods with the remainder carried, not pre-rounded. Round half-up only at cash-flow boundaries (per period) and at display. Iterative solvers may use floats internally, but the objective is evaluated in minor units and verified at minor-unit precision before display. No Python `decimal`. |

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniCalc engine test page</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 48rem; margin: 0 auto; padding: 1rem; line-height: 1.4; }
+  label { display: block; margin-top: 0.75rem; font-weight: 600; }
+  input, select, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 0.4rem; }
+  textarea { min-height: 6rem; font-family: ui-monospace, monospace; }
+  button { margin-top: 1rem; font: inherit; padding: 0.5rem 1rem; }
+  #status { padding: 0.5rem; background: #f1f3f5; border-radius: 0.25rem; }
+  #output { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, monospace; background: #f8f9fa; padding: 0.75rem; border-radius: 0.25rem; }
+  .error { color: #b00020; }
+</style>
+</head>
+<body>
+<h1>OmniCalc engine test page</h1>
+<p>This page runs OmniCalc's own NovaLang engine in your browser. It shows each
+desktop screen's raw result, exactly as the desktop app's engine returns it
+(money is whole cents, for example 126414 means $1,264.14). It's for testing the
+engine, not the finished website.</p>
+<p id="status">Starting the exact-math engine...</p>
+<label for="screen">Screen</label>
+<select id="screen" disabled></select>
+<form id="form"></form>
+<button id="calculate" type="button" disabled>Calculate</button>
+<button id="reset" type="button" disabled>Reset to the example inputs</button>
+<h2>Result</h2>
+<div id="output">Nothing calculated yet.</div>
+
+<script src="engine/client.js"></script>
+<script>
+"use strict";
+// Bridge contract: NO arithmetic in this page (tests/host/web_host_test.py).
+const engine = new OmniCalcEngine("engine/worker.js");
+const statusBox = document.getElementById("status");
+const screenSelect = document.getElementById("screen");
+const form = document.getElementById("form");
+const output = document.getElementById("output");
+const calculateButton = document.getElementById("calculate");
+const resetButton = document.getElementById("reset");
+let screens = [];
+let readers = [];
+
+function currentScreen() {
+  return screens.find((screen) => screen.key === screenSelect.value);
+}
+
+function buildForm(screen) {
+  form.replaceChildren();
+  readers = screen.fields.map((field) => {
+    if (field.hidden) {
+      return () => field.default;
+    }
+    const label = document.createElement("label");
+    label.textContent = field.label;
+    label.htmlFor = "field-" + field.key;
+    form.append(label);
+    let control;
+    if (field.choices) {
+      control = document.createElement("select");
+      for (const [value, text] of field.choices) {
+        control.append(new Option(text, value, false, value === field.default));
+      }
+      form.append(control);
+      control.id = "field-" + field.key;
+      return () => control.value;
+    }
+    if (field.rows) {
+      control = document.createElement("textarea");
+      control.value = JSON.stringify(field.default, null, 1);
+      control.title = "One list per row: " + field.rows.join(", ");
+      form.append(control);
+      control.id = "field-" + field.key;
+      return () => JSON.parse(control.value);
+    }
+    control = document.createElement("input");
+    control.value = field.default;
+    form.append(control);
+    control.id = "field-" + field.key;
+    return () => control.value;
+  });
+}
+
+function show(text, isError) {
+  output.textContent = text;
+  output.className = isError ? "error" : "";
+}
+
+async function calculate() {
+  let inputs;
+  try {
+    inputs = readers.map((read) => read());
+  } catch (error) {
+    show("A rows box isn't valid JSON: " + error.message, true);
+    return;
+  }
+  calculateButton.disabled = true;
+  try {
+    const answer = await engine.calculate(screenSelect.value, inputs);
+    if (answer.ok) {
+      show("Calculated in " + answer.ms + " ms\n\n" + JSON.stringify(answer.result, null, 2), false);
+    } else {
+      show("NovaLang rejected an input: " + answer.error, true);
+    }
+  } catch (error) {
+    show("Engine error: " + error.message, true);
+  } finally {
+    calculateButton.disabled = false;
+  }
+}
+
+engine.start().then((info) => {
+  screens = info.screens;
+  for (const screen of screens) {
+    screenSelect.append(new Option(screen.title, screen.key));
+  }
+  screenSelect.disabled = false;
+  calculateButton.disabled = false;
+  resetButton.disabled = false;
+  buildForm(currentScreen());
+  statusBox.textContent = "Ready: NovaLang " + info.novalang + " on Pyodide " + info.pyodide + ".";
+}).catch((error) => {
+  statusBox.textContent = "The engine didn't start: " + error.message;
+  statusBox.className = "error";
+});
+
+screenSelect.addEventListener("change", () => {
+  buildForm(currentScreen());
+  show("Nothing calculated yet.", false);
+});
+calculateButton.addEventListener("click", calculate);
+resetButton.addEventListener("click", () => buildForm(currentScreen()));
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  calculate();
+});
+</script>
+</body>
+</html>

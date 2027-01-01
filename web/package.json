@@ -1,0 +1,9 @@
+{
+  "name": "omnicalc-web",
+  "private": true,
+  "description": "OmniCalc's website. Pyodide is pinned here; tools/build_web.py and tests/web/parity_test.mjs read the version from this file.",
+  "license": "MIT OR Apache-2.0",
+  "devDependencies": {
+    "pyodide": "0.28.3"
+  }
+}

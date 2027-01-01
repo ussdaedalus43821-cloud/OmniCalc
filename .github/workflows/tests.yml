@@ -38,6 +38,31 @@ jobs:
           OMNICALC_BUDGET_MS: "300"
         run: python3 -m unittest discover -s tests/host -p "*_test.py" -t . -v
 
+  web:
+    name: Browser engine parity (Pyodide)
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # Node comes preinstalled on GitHub's Ubuntu runners; Pyodide 0.28 needs 18 or newer.
+      - name: Node version
+        run: node --version
+      - name: Install the pinned Pyodide (web/package-lock.json)
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Build the website's engine bundle
+        run: python3 tools/build_web.py --out web/dist
+      - name: Record the desktop engine's answers (CPython)
+        run: python3 tests/web/make_reference.py reference.json
+      - name: Same answers in the browser engine, and the NovaLang suite inside Pyodide
+        run: node tests/web/parity_test.mjs web/dist reference.json
+
   bootstrap:
     name: NovaLang tests (--bootstrap, nightly)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
