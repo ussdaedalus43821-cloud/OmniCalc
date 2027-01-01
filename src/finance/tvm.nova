@@ -41,6 +41,7 @@
 #   there and are missed. NPV/IRR (M3) needs a finer scan for this.
 
 import "../core/numbers.nova" as numbers
+import "../core/bounds.nova" as bounds
 import "../core/money.nova" as money
 import "../core/rates.nova" as rates
 
@@ -100,38 +101,97 @@ def sign(x) {
 }
 
 # ---- integer cores: minor units in, exact or rounded minor units out ----
-# Exact integer powers when they fit NovaLang's 4,000-digit cap; otherwise
-# the textbook float closed form, rounded half-up once. The float path is
-# only for rates whose denominator has grown past the cap (a solved rate
-# after bisection, or a long biweekly term).
-
-def round_half_up_float(value) {
-    if value >= 0 {
-        return floor(value + 0.5)
-    }
-    return 0 - floor((0 - value) + 0.5)
-}
-
-def growth(rate, n) {
-    let r = rate.num / (rate.den * MICRO)
-    return pow(1 + r, n)
-}
+# Exact integer powers when they fit NovaLang's 4,000-digit cap. Past the
+# cap (a long run at a rate with a big denominator: a 100-year savings plan
+# at 3.3333%, a solved rate after bisection, a long biweekly term), the
+# same exact value is pinned down by certified bounds (src/core/bounds.nova)
+# and rounded the same way. There is no float path.
+#
+# With r = k / d, write x for the power that is at most 1: for k > 0,
+# x = (d / (d + k))^n = 1 / (1 + r)^n; for k < 0, x = ((d + k) / d)^n =
+# (1 + r)^n. Every quantity below is linear in x, or a ratio of linear terms
+# whose pole (x = 0 or x = 1) is outside 0 < x < 1, so it is monotone in x.
+# The functions take X = x * one, with one = 2^bits.
 
 def exact_powers(rate, n) {
     let d = rate.den * MICRO
     return numbers.pow_fits(d, n) and numbers.pow_fits(d + rate.num, n)
 }
 
+def power_base(rate) {
+    let d = rate.den * MICRO
+    if rate.num > 0 {
+        return [d, d + rate.num]
+    }
+    return [d + rate.num, d]
+}
+
+def rounded_long_run(f, inputs, rate, n, rounder) {
+    let base = power_base(rate)
+    return bounds.rounded_at_power(base[0], base[1], n, f, inputs, rounder, "tvm")
+}
+
+def half_up(numerator, denominator) {
+    return money.round_half_up_whole(numerator, denominator)
+}
+
+# fv = -(pv * k * (1+r)^n + pmt * d * ((1+r)^n - 1)) / k
+def fv_at(inputs, x, one) {
+    let k = inputs.k
+    let d = inputs.d
+    if k > 0 {
+        if x <= 0 {
+            return []
+        }
+        return [0 - (inputs.pv * k * one + inputs.pmt * d * (one - x)), k * x]
+    }
+    return [0 - (inputs.pv * k * x + inputs.pmt * d * (x - one)), k * one]
+}
+
+# pv = -(fv * k + pmt * d * ((1+r)^n - 1)) / (k * (1+r)^n)
+def pv_at(inputs, x, one) {
+    let k = inputs.k
+    let d = inputs.d
+    if k > 0 {
+        return [0 - (inputs.fv * k * x + inputs.pmt * d * (one - x)), k * one]
+    }
+    if x <= 0 {
+        return []
+    }
+    return [0 - (inputs.fv * k * one + inputs.pmt * d * (x - one)), k * x]
+}
+
+# pmt = -(pv * (1+r)^n + fv) * k / (d * ((1+r)^n - 1))
+def pmt_at(inputs, x, one) {
+    let k = inputs.k
+    let d = inputs.d
+    if x >= one {
+        return []
+    }
+    if k > 0 {
+        return [0 - (inputs.pv * one + inputs.fv * x) * k, d * (one - x)]
+    }
+    return [0 - (inputs.pv * x + inputs.fv * one) * k, d * (x - one)]
+}
+
+# The residual pv*(1+r)^n + pmt*((1+r)^n - 1)/r + fv, times a positive factor.
+def residual_at(inputs, x, one) {
+    let k = inputs.k
+    let d = inputs.d
+    if k > 0 {
+        return inputs.pv * k * one + inputs.pmt * d * (one - x) + inputs.fv * k * x
+    }
+    return 0 - (inputs.pv * k * x + inputs.pmt * d * (x - one) + inputs.fv * k * one)
+}
+
 def fv_minor(pv, pmt, n, rate) {
     if rate.num == 0 {
         return 0 - (pv + pmt * n)
     }
-    if not exact_powers(rate, n) {
-        let g = growth(rate, n)
-        let r = rate.num / (rate.den * MICRO)
-        return round_half_up_float(0 - (pv * g + pmt * (g - 1) / r))
-    }
     let d = rate.den * MICRO
+    if not exact_powers(rate, n) {
+        return rounded_long_run(fv_at, {pv: pv, pmt: pmt, k: rate.num, d: d}, rate, n, half_up)
+    }
     let a = pow(d + rate.num, n)
     let b = pow(d, n)
     return money.round_half_up(0 - (pv * a * rate.num + pmt * (a - b) * d), b * rate.num)
@@ -141,28 +201,23 @@ def pv_minor(fv, pmt, n, rate) {
     if rate.num == 0 {
         return 0 - (fv + pmt * n)
     }
-    if not exact_powers(rate, n) {
-        let g = growth(rate, n)
-        let r = rate.num / (rate.den * MICRO)
-        return round_half_up_float(0 - (fv + pmt * (g - 1) / r) / g)
-    }
     let d = rate.den * MICRO
+    if not exact_powers(rate, n) {
+        return rounded_long_run(pv_at, {fv: fv, pmt: pmt, k: rate.num, d: d}, rate, n, half_up)
+    }
     let a = pow(d + rate.num, n)
     let b = pow(d, n)
     return money.round_half_up(0 - (fv * b * rate.num + pmt * (a - b) * d), a * rate.num)
 }
 
-# The exact payment as [numerator, denominator] minor units (denominator > 0).
+# The exact payment as [numerator, denominator] minor units (denominator > 0),
+# or [] when it is too long to hold exactly (use pmt_rounded_minor).
 def pmt_fraction(pv, fv, n, rate) {
     if rate.num == 0 {
         return [0 - (pv + fv), n]
     }
     if not exact_powers(rate, n) {
-        let g = growth(rate, n)
-        let r = rate.num / (rate.den * MICRO)
-        let exact = 0 - (pv * g + fv) * r / (g - 1)
-        let scale = 1000000000
-        return [round_half_up_float(exact * scale), scale]
+        return []
     }
     let d = rate.den * MICRO
     let a = pow(d + rate.num, n)
@@ -173,24 +228,30 @@ def pmt_fraction(pv, fv, n, rate) {
     return [(pv * a + fv * b) * rate.num, (b - a) * d]
 }
 
-def pmt_minor(pv, fv, n, rate) {
+# The exact payment, rounded by `rounder(numerator, denominator)`.
+def pmt_rounded_minor(pv, fv, n, rate, rounder) {
     let f = pmt_fraction(pv, fv, n, rate)
-    return money.round_half_up(f[0], f[1])
+    if len(f) == 2 {
+        return rounder(f[0], f[1])
+    }
+    return rounded_long_run(pmt_at, {pv: pv, fv: fv, k: rate.num, d: rate.den * MICRO}, rate, n, rounder)
+}
+
+def pmt_minor(pv, fv, n, rate) {
+    return pmt_rounded_minor(pv, fv, n, rate, half_up)
 }
 
 # Sign of the residual pv*(1+r)^n + pmt*((1+r)^n - 1)/r + fv, evaluated
-# exactly at r = k / (q * MICRO). When the integer powers would pass the
-# 4,000-digit cap, the same residual is evaluated in floats: only the sign
-# is needed for bisection.
+# exactly at r = k / (q * MICRO); past the cap, by certified bounds (0 when
+# the residual is too close to zero to separate, i.e. k/q is the root).
 def residual_sign(pv, fv, pmt, n, k, q) {
     if k == 0 {
         return sign(pv + pmt * n + fv)
     }
     let d = q * MICRO
     if not (numbers.pow_fits(d, n) and numbers.pow_fits(d + k, n)) {
-        let r = k / d
-        let g = pow(1 + r, n)
-        return sign(pv * g + pmt * (g - 1) / r + fv)
+        let base = power_base({num: k, den: q})
+        return bounds.sign_at_power(base[0], base[1], n, residual_at, {pv: pv, fv: fv, pmt: pmt, k: k, d: d})
     }
     let a = pow(d + k, n)
     let b = pow(d, n)
@@ -285,12 +346,24 @@ export def pmt(pv, fv, n, rate) {
 }
 
 # The same payment as pmt(), unrounded: {num, den, scale, currency} meaning
-# num / den minor units. For callers that need a different rounding
-# direction - e.g. a savings goal, which rounds the contribution UP.
+# num / den minor units. Only for terms short enough to hold the fraction
+# exactly; pmt_rounded() works at any length.
 export def pmt_exact(pv, fv, n, rate) {
     let unit = same_unit([pv, fv])
     let f = pmt_fraction(pv.minor, fv.minor, require_periods(n, 1), require_rate(rate))
+    if len(f) != 2 {
+        throw("tvm: pmt_exact's fraction is too long to hold exactly; use pmt_rounded")
+    }
     return {num: f[0], den: f[1], scale: unit.scale, currency: unit.currency}
+}
+
+# The exact payment, rounded by rounder(numerator, denominator), a monotone
+# rounding to an integer number of minor units. For callers that need a
+# different rounding direction - e.g. a savings goal, which rounds the
+# contribution UP. Exact at any length.
+export def pmt_rounded(pv, fv, n, rate, rounder) {
+    let unit = same_unit([pv, fv])
+    return result(unit, pmt_rounded_minor(pv.minor, fv.minor, require_periods(n, 1), require_rate(rate), rounder))
 }
 
 # Returns {exact, periods}. `exact` is the real-valued solution (a float)
