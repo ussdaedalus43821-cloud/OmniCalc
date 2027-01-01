@@ -31,13 +31,24 @@
   }
 
   engine.start()
-    .then(() => engine.calculate(screen, fields.map((field) => field.value)))
+    .then(() => engine.page(screen, fields.map((field) => field.value)))
     .then(() => {
       status.textContent = "Exact-math engine ready.";
     })
     .catch((error) => {
       status.textContent = "The calculator couldn't start: " + error.message;
     });
+
+  // The +/- buttons: add or take away a leading minus sign (text only).
+  for (const button of form.querySelectorAll("button.sign")) {
+    button.addEventListener("click", () => {
+      const box = document.getElementById(button.dataset.signFor);
+      const text = box.value.trim();
+      box.value = text.startsWith("-") ? text.slice(1) : "-".concat(text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+      box.focus();
+    });
+  }
 
   form.addEventListener("change", () => {
     answerBox.classList.add("stale");
@@ -54,7 +65,7 @@
     showError("");
     status.textContent = "Calculating...";
     try {
-      const answer = await engine.calculate(screen, fields.map((field) => field.value));
+      const answer = await engine.page(screen, fields.map((field) => field.value));
       if (answer.ok) {
         answerBox.innerHTML = answer.html.answer;
         result.innerHTML = answer.html.details;

@@ -12,6 +12,7 @@
 # arithmetic to draw it.
 
 import "../core/money.nova" as money
+import "../core/rates.nova" as rates
 
 let MONTHS_PER_YEAR = 12
 
@@ -26,6 +27,18 @@ let PLOT_HEIGHT = 216
 let BAR_GAP = 2
 
 # 291 -> "24 years 3 months", 12 -> "1 year", 5 -> "5 months".
+# Plain messages for a payment the schedule can't use, checked the same way
+# amortization.nova checks it (which would otherwise answer in minor units).
+export def require_payable(principal, payment, monthly) {
+    if payment.minor <= 0 {
+        throw("parse: the monthly payment rounds to $0.00, so there's nothing to pay off. Borrow more or choose a shorter term.")
+    }
+    let first_interest = money.round_half_up(principal.minor * monthly.num, monthly.den * rates.MICRO)
+    if payment.minor <= first_interest {
+        throw("parse: at this interest rate the first month's interest takes up the whole payment, so the loan would never be paid off. Lower the rate or shorten the term.")
+    }
+}
+
 export def duration_text(months) {
     let years = months // MONTHS_PER_YEAR
     let rest = months % MONTHS_PER_YEAR

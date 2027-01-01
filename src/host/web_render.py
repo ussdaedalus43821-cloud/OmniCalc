@@ -165,9 +165,14 @@ def render_form(screen_key):
                 esc(value), " selected" if value == field[2] else "", esc(text)) for value, text in options["choices"])
             fields.append("{}<select id=\"f-{}\" name=\"{}\" data-order=\"{}\">{}</select>".format(
                 label, esc(field[0]), esc(field[0]), index, choices))
-        elif options:
+        elif options and set(options) != {"signed"}:
             raise ValueError("render_form: {} field {} needs a widget the website doesn't have yet".format(screen_key, field[0]))
         else:
-            fields.append("{}<input id=\"f-{}\" name=\"{}\" data-order=\"{}\" inputmode=\"decimal\" autocomplete=\"off\" value=\"{}\">".format(
-                label, esc(field[0]), esc(field[0]), index, esc(field[2])))
+            box = "<input id=\"f-{}\" name=\"{}\" data-order=\"{}\" inputmode=\"decimal\" autocomplete=\"off\" value=\"{}\">".format(
+                esc(field[0]), esc(field[0]), index, esc(field[2]))
+            if options.get("signed"):
+                # Some phone keypads for inputmode="decimal" have no minus key.
+                box = "<span class=\"signed\">{}<button type=\"button\" class=\"sign\" data-sign-for=\"f-{}\" aria-label=\"Make {} negative or positive\">&plusmn;</button></span>".format(
+                    box, esc(field[0]), esc(field[1]))
+            fields.append("".join([label, box]))
     return "".join(fields)

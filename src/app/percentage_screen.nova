@@ -8,21 +8,34 @@
 # X and Y are typed with up to 6 decimals and parsed exactly, so each answer
 # is an exact fraction. It's shown exactly when it has at most 6 decimals
 # ("exactly 12.5"), and otherwise rounded half-up to 6 ("about 33.333333").
+# An answer too small to show at 6 decimals gets as many as it needs for 6
+# significant digits ("exactly 0.0000001", "about 0.0000000333333"), so a
+# nonzero answer never shows as zero.
+#
+# Percent change is measured against the SIZE of the starting value:
+# (Y - X) / |X| x 100. Its direction comes from the inputs themselves (Y above
+# X is an increase, even below zero: -10 to -5 is a 50% increase), never from
+# a rounded answer. Genesis, PR 19 review, 2027-01-01.
 
 import "../core/parse.nova" as parse
 import "../core/money.nova" as money
 
 let INPUT_SCALE = 6
 let MAX_SCALE = 6
+let SIGNIFICANT = 6
+# X and Y must be below 10^15 in size (15 digits before the point).
+let MAX_WHOLE_DIGITS = 15
 
 let ASSUMPTIONS = [
     "The numbers are used exactly as typed (up to 6 decimal places); nothing is rounded along the way.",
-    "The answer is shown exactly when it has 6 decimal places or fewer, and otherwise rounded half-up to 6 places (marked \"about\").",
-    "Percent change = (new - old) / old x 100."
+    "The answer is shown exactly when it has 6 decimal places or fewer, and otherwise rounded half-up to 6 places (marked \"about\"). An answer smaller than that gets 6 significant digits.",
+    "Percent change = (new - old) / |old| x 100: it's measured against the size of the old value, and a move to a bigger number is an increase, even below zero."
 ]
 
 # top / bottom -> {value, scale, exact}: the fewest decimals (0-6) that show
-# it exactly, or 6 decimals rounded half-up when none do.
+# it exactly, or 6 decimals rounded half-up when none do. When that would
+# show a nonzero value as 0, the decimals go on until 6 significant digits
+# (exact at the first scale that holds it, or rounded half-up there).
 export def decimal_of(top, bottom) {
     let n = top
     let d = bottom
@@ -36,7 +49,32 @@ export def decimal_of(top, bottom) {
             return {value: scaled // d, scale: s, exact: true}
         }
     }
-    return {value: money.round_half_up_whole(n * pow(10, MAX_SCALE), d), scale: MAX_SCALE, exact: false}
+    let rounded = money.round_half_up_whole(n * pow(10, MAX_SCALE), d)
+    if rounded != 0 {
+        return {value: rounded, scale: MAX_SCALE, exact: false}
+    }
+    # |n / d| < 0.0000005 here. Find the scale where it has 6 significant
+    # digits: the first s with |n| * 10^s >= 10^(SIGNIFICANT - 1) * d.
+    let size = abs(n)
+    let s = MAX_SCALE + 1
+    while size * pow(10, s) < pow(10, SIGNIFICANT - 1) * d {
+        if (n * pow(10, s)) % d == 0 {
+            return {value: (n * pow(10, s)) // d, scale: s, exact: true}
+        }
+        s = s + 1
+    }
+    if (n * pow(10, s)) % d == 0 {
+        return {value: (n * pow(10, s)) // d, scale: s, exact: true}
+    }
+    return {value: money.round_half_up_whole(n * pow(10, s), d), scale: s, exact: false}
+}
+
+def limited(text, what) {
+    let value = parse.decimal(text, INPUT_SCALE, what)
+    if abs(value) >= pow(10, MAX_WHOLE_DIGITS + INPUT_SCALE) {
+        throw("parse: " + what + " must be less than 1,000,000,000,000,000 in size")
+    }
+    return value
 }
 
 def how(result) {
@@ -47,8 +85,8 @@ def how(result) {
 }
 
 export def calculate(mode, x_text, y_text) {
-    let x = parse.decimal(x_text, INPUT_SCALE, "X")
-    let y = parse.decimal(y_text, INPUT_SCALE, "Y")
+    let x = limited(x_text, "X")
+    let y = limited(y_text, "Y")
     let xs = trim(x_text)
     let ys = trim(y_text)
     let unit = pow(10, INPUT_SCALE)
@@ -67,17 +105,15 @@ export def calculate(mode, x_text, y_text) {
         if x == 0 {
             throw("parse: X must not be 0 (a change from 0 has no percent)")
         }
-        result = decimal_of((y - x) * 100, x)
-        if result.value == 0 and result.exact {
+        result = decimal_of((y - x) * 100, abs(x))
+        if y == x {
             answer = {before: "From " + xs + " to " + ys + " is no change.", after: ""}
         } else {
-            let size = {value: result.value, scale: result.scale}
             let word = "% increase."
-            if result.value < 0 {
-                size = {value: 0 - result.value, scale: result.scale}
+            if y < x {
                 word = "% decrease."
             }
-            answer = {before: "From " + xs + " to " + ys + " is " + how(result), number: size, after: word}
+            answer = {before: "From " + xs + " to " + ys + " is " + how(result), number: {value: abs(result.value), scale: result.scale}, after: word}
         }
     } else {
         throw("parse: mode must be of, is_what or change, got " + str(mode))

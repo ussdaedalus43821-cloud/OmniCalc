@@ -116,6 +116,22 @@ const timings = {};
 const prerendered = [];
 for (const item of reference.cases) {
   const label = item.screen + " (" + item.kind + ") " + JSON.stringify(item.inputs).slice(0, 80);
+  if (item.kind === "page") {
+    // The page path: HTML only, so numbers past 2^53 still show exactly.
+    let shown;
+    try {
+      shown = engine.calculatePage(item.screen, item.inputs);
+    } catch (error) {
+      fail(label + ": " + error.message);
+      continue;
+    }
+    if (!shown.ok || "result" in shown || shown.html.answer !== item.html.answer || shown.html.details !== item.html.details) {
+      fail(label + ": the page answer differs from the desktop's\n  browser: " + JSON.stringify(shown).slice(0, 400));
+      continue;
+    }
+    matched += 1;
+    continue;
+  }
   let answer;
   try {
     engine.calculate(item.screen, item.inputs);

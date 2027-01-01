@@ -43,6 +43,9 @@ BUDGET_MS = 100
 #   {"rows": [label, ...]}               an editable list of rows; the facade
 #                                        gets a list of lists of strings and
 #                                        `default` is the starting rows
+#   {"signed": True}                     a number box that can be negative;
+#                                        the website adds a +/- button (some
+#                                        phone keypads have no minus key)
 # "summary" items are (result key, label, kind); kinds: "money" (an int at
 # the result's scale), "count", "percent" ({value, scale}), "text", and
 # "decimal" ({value, scale}, e.g. fractional shares), "percent" with no value
@@ -131,8 +134,8 @@ SCREENS = [
         "facade": os.path.join("src", "app", "percentage_screen.nova"),
         "fields": [
             ("mode", "Calculate", "of", {"choices": [("of", "What is X% of Y?"), ("is_what", "X is what % of Y?"), ("change", "% change from X to Y")]}),
-            ("x", "X", "15"),
-            ("y", "Y", "80"),
+            ("x", "X", "15", {"signed": True}),
+            ("y", "Y", "80", {"signed": True}),
         ],
         "summary": [
             ("answer_result", "Answer", "phrase"),

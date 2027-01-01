@@ -44,7 +44,7 @@ export def duration_text(months) {
 }
 
 export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
-    let price = inputs.amount(price_text, "home price")
+    let price = inputs.limited_amount(price_text, "home price")
     if price.minor == 0 {
         throw("parse: home price must be more than 0")
     }
@@ -52,21 +52,22 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
     if trim(down_text) == "" {
         down_typed = "0"
     }
-    let down = inputs.amount(down_typed, "down payment")
+    let down = inputs.limited_amount(down_typed, "down payment")
     if money.compare(down, price) >= 0 {
         throw("parse: the down payment must be less than the home price")
     }
-    let monthly = inputs.monthly_rate(rate_text, "interest rate", false)
+    let monthly = inputs.limited_monthly_rate(rate_text, "interest rate")
     let years = inputs.count(years_text, "loan term in years", 1, MAX_YEARS)
     let months = years * MONTHS_PER_YEAR
     let extra_typed = extra_text
     if trim(extra_text) == "" {
         extra_typed = "0"
     }
-    let extra = inputs.amount(extra_typed, "extra payment per month")
+    let extra = inputs.limited_amount(extra_typed, "extra payment per month")
 
     let principal = money.subtract(price, down)
     let payment = money.negate(tvm.pmt(principal, money.make(0, SCALE, CURRENCY), months, monthly))
+    view.require_payable(principal, payment, monthly)
     let table = am.schedule_table(principal, monthly, months, payment, extra, [])
 
     let saving = {before: "", after: ""}

@@ -36,17 +36,17 @@ def blank_is_zero(text) {
 }
 
 export def calculate(price_text, down_text, trade_text, tax_text, rate_text, months_text) {
-    let price = inputs.amount(price_text, "vehicle price")
+    let price = inputs.limited_amount(price_text, "vehicle price")
     if price.minor == 0 {
         throw("parse: vehicle price must be more than 0")
     }
-    let down = inputs.amount(blank_is_zero(down_text), "down payment")
-    let trade = inputs.amount(blank_is_zero(trade_text), "trade-in value")
+    let down = inputs.limited_amount(blank_is_zero(down_text), "down payment")
+    let trade = inputs.limited_amount(blank_is_zero(trade_text), "trade-in value")
     if money.compare(trade, price) > 0 {
         throw("parse: the trade-in value must not be more than the vehicle price")
     }
-    let tax_rate = rates.annual(inputs.annual_rate_micro(blank_is_zero(tax_text), "sales tax rate", false))
-    let monthly = inputs.monthly_rate(rate_text, "interest rate", false)
+    let tax_rate = rates.annual(inputs.limited_percent_micro(blank_is_zero(tax_text), "sales tax rate"))
+    let monthly = inputs.limited_monthly_rate(rate_text, "interest rate")
     let months = inputs.count(months_text, "loan term in months", 1, MAX_MONTHS)
 
     let tax = money.multiply_rate(money.subtract(price, trade), tax_rate)
@@ -56,6 +56,7 @@ export def calculate(price_text, down_text, trade_text, tax_text, rate_text, mon
     }
     let zero = money.make(0, SCALE, CURRENCY)
     let payment = money.negate(tvm.pmt(financed, zero, months, monthly))
+    view.require_payable(financed, payment, monthly)
     let table = am.schedule_table(financed, monthly, months, payment, zero, [])
     let total_cost = price.minor + tax.minor + table.total_interest
 

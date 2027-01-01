@@ -1,5 +1,5 @@
 # module: auto_loan_screen
-# expect: 14
+# expect: 18
 #
 # The auto loan screen. $35,000 car, $5,000 down, $8,000 trade-in, 7% sales
 # tax, 6.9% APR, 60 months: tax = 7% x 27,000 = 1,890.00; financed =
@@ -34,5 +34,15 @@ def long_term() { screen.calculate("20,000", "", "", "7", "5", "121") }
 t.check_throws("terms over 120 months are rejected", long_term, "loan term in months must be 1-120")
 def bad_rate() { screen.calculate("20,000", "", "", "7", "5%", "60") }
 t.check_throws("a typed % sign is rejected with the field name", bad_rate, "interest rate \"5%\" is not a number")
+
+# Plain messages for extreme inputs (Genesis, PR 19 review).
+def penny_loan() { screen.calculate("0.01", "", "", "0", "0", "12") }
+t.check_throws("a payment that rounds to $0.00 is explained", penny_loan, "the monthly payment rounds to $0.00")
+def never_paid() { screen.calculate("10", "", "", "0", "100", "120") }
+t.check_throws("interest that takes the whole payment is explained", never_paid, "the loan would never be paid off")
+def huge_rate() { screen.calculate("35,000", "", "", "0", "1111111111111111111111111111111", "60") }
+t.check_throws("a rate above 100% is rejected plainly", huge_rate, "interest rate must be at most 100%")
+def huge_price() { screen.calculate("1,000,000,000,000.01", "", "", "0", "7", "60") }
+t.check_throws("a price above $1 trillion is rejected plainly", huge_price, "vehicle price must be at most $1,000,000,000,000")
 
 t.finish()

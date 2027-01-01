@@ -497,8 +497,22 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
 - **Sales tax** (`src/app/sales_tax_screen.nova`): tax = price × typed rate (up to 4 decimals),
   rounded half-up once; no rate lookup by location.
 - **Percentage** (`src/app/percentage_screen.nova`): modes `of`, `is_what`, `change`; X and Y
-  parsed exactly at 6 decimals, so each answer is an exact fraction, shown exactly with the fewest
-  decimals (0–6) that hold it, or rounded half-up to 6 and marked "about". Answers use the phrase
+  parsed exactly at 6 decimals (below 10^15 in size), so each answer is an exact fraction, shown
+  exactly with the fewest decimals (0–6) that hold it, or rounded half-up to 6 and marked "about".
+  An answer that would show as 0 at 6 decimals gets 6 significant digits instead: a nonzero answer
+  never shows as zero. Percent change = (Y − X) / |X| × 100, and its direction (increase or
+  decrease) comes from comparing Y with X, never from the rounded answer: -10 → -5 is a 50%
+  increase.
+- **Website input limits** (parse_helpers `limited_amount`, `limited_percent_micro`,
+  `limited_monthly_rate`): the website calculators take amounts up to $1,000,000,000,000 and
+  percentages (interest, tax, tip) up to 100%, with plain messages past them.
+  `loan_view.require_payable` explains a payment that rounds to $0.00 or doesn't cover the first
+  month's interest, before amortization.nova would answer in minor units.
+- **Page answers carry no numbers.** `web_bridge.calculate_page_json` returns only the HTML, so an
+  answer with an integer past 2^53 (which engine-core refuses rather than round) still shows, as
+  Python formatted it. `calculate_json` (with numbers) is for the test page and the parity gate.
+- A field option `{"signed": True}` gives a website number box a ± button, because some phone
+  decimal keypads have no minus key. Answers use the phrase
   form `{before, number: {value, scale}, after}` (a decimal instead of a money amount), which
   `app.format_value` and `web_render` both format.
 - `src/app/loan_view.nova` holds what the loan screens share (payoff time in words, yearly rows,

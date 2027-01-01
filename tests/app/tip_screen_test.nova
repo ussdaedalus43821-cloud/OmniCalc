@@ -1,5 +1,5 @@
 # module: tip_screen
-# expect: 10
+# expect: 12
 
 import "../../tools/check.nova" as t
 import "../../src/app/tip_screen.nova" as screen
@@ -18,5 +18,10 @@ def no_people() { screen.calculate("50", "20", "0") }
 t.check_throws("zero people is rejected", no_people, "number of people must be 1-100")
 def negative() { screen.calculate("-50", "20", "2") }
 t.check_throws("a negative bill is rejected", negative, "bill must not be negative")
+
+def huge_bill() { screen.calculate("123456789012345678", "18", "1") }
+t.check_throws("an 18-digit bill gets a plain message", huge_bill, "bill must be at most $1,000,000,000,000")
+def huge_tip() { screen.calculate("10", "101", "1") }
+t.check_throws("a tip above 100% is rejected plainly", huge_tip, "tip must be at most 100%")
 
 t.finish()

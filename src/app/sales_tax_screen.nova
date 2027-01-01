@@ -19,8 +19,8 @@ let ASSUMPTIONS = [
 ]
 
 export def calculate(price_text, rate_text) {
-    let price = inputs.amount(price_text, "price")
-    let rate = rates.annual(inputs.annual_rate_micro(rate_text, "sales tax rate", false))
+    let price = inputs.limited_amount(price_text, "price")
+    let rate = rates.annual(inputs.limited_percent_micro(rate_text, "sales tax rate"))
     let tax = money.multiply_rate(price, rate)
     let total = price.minor + tax.minor
     return {

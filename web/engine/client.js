@@ -38,4 +38,9 @@ class OmniCalcEngine {
   calculate(screen, inputs) {
     return this.send({ type: "calculate", screen, inputs });
   }
+
+  // A calculator page's answer: {ok: true, html, ms} or {ok: false, error, ms}.
+  page(screen, inputs) {
+    return this.send({ type: "page", screen, inputs });
+  }
 }

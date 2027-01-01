@@ -28,8 +28,8 @@ def plural(n, one, many) {
 }
 
 export def calculate(bill_text, tip_text, people_text) {
-    let bill = inputs.amount(bill_text, "bill")
-    let tip_rate = rates.annual(inputs.annual_rate_micro(tip_text, "tip", false))
+    let bill = inputs.limited_amount(bill_text, "bill")
+    let tip_rate = rates.annual(inputs.limited_percent_micro(tip_text, "tip"))
     let people = inputs.count(people_text, "number of people", 1, MAX_PEOPLE)
 
     let tip = money.multiply_rate(bill, tip_rate)
