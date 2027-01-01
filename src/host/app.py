@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OmniCalc desktop host: three calculator screens in one Tkinter window.
+"""OmniCalc desktop host: its calculator screens in one Tkinter window.
 
 Bridge contract (CLAUDE.md): this file does NO arithmetic. Every number on
 screen comes from a NovaLang screen facade (src/app/*_screen.nova), whose
@@ -68,6 +68,25 @@ SCREENS = [
             ("total_paid", "Total paid", "money"),
             ("payoff_period", "Payoff month", "count"),
             ("implied_rate", "IRR-implied rate", "percent"),
+        ],
+    },
+    {
+        "key": "mortgage",
+        "title": "Mortgage",
+        "facade": os.path.join("src", "app", "mortgage_screen.nova"),
+        "fields": [
+            ("price", "Home price", "400,000.00"),
+            ("down", "Down payment", "80,000.00"),
+            ("rate", "Interest rate (%)", "6.5"),
+            ("years", "Loan term (years)", "30"),
+            ("extra", "Extra payment per month", "0.00"),
+        ],
+        "summary": [
+            ("answer_payment", "Monthly payment", "phrase"),
+            ("answer_interest", "Interest", "phrase"),
+            ("answer_saving", "Extra payments", "phrase"),
+            ("loan_amount", "Loan amount", "money"),
+            ("total_paid", "Total paid", "money"),
         ],
     },
     {

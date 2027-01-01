@@ -162,8 +162,21 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   `web/engine/*.js` plus the page scripts do none either (`tests/host/web_host_test.py` fails on
   `- * / %`, their compound forms, `++ --`, `Math.`, `Number(`, `parseInt`, `parseFloat`,
   `BigInt(`, `toFixed`, template strings and regex literals; `+` is allowed for joining strings,
-  so a reviewer checks it never adds numbers). Chart drawing will need pixel math: it gets one
-  named file and an explicit exception when the first chart lands, like `app.ARITHMETIC_ALLOWED`.
+  so a reviewer checks it never adds numbers).
+- **One renderer, two places** (M-web2): `src/host/web_render.py` turns a façade's result into
+  the page's HTML (the answer in words, chart, key facts, tables, assumptions) and its form. The
+  build runs it on CPython to pre-render each page with its example answer; the browser runs the
+  same file in Pyodide after each Calculate (`web_bridge.calculate_json` returns `html` for
+  screens in `web_render.PAGES`). The parity test requires the pre-rendered answer to be
+  byte-for-byte the browser's. It does no arithmetic and escapes everything it shows.
+- **Charts are laid out in NovaLang.** A façade returns a chart already in the SVG's own
+  coordinates (whole numbers in a fixed `viewBox`; the browser scales it), so no host does pixel
+  math and there is no arithmetic exception. See `mortgage_screen.nova` `chart()`.
+- **Pages:** `web/pages/<page>.html` templates with `<!-- omnicalc:form -->` and
+  `<!-- omnicalc:result -->` marks, `web/site.css` (phone first, two columns from 900px) and
+  `web/engine/page.js` (the page controller). The answer sits at the top of the results; ad
+  spaces are empty fixed-height boxes, one below the results and one at the bottom, never
+  between the inputs and the answer.
 - **Big integers fail closed.** A JavaScript number holds whole numbers exactly only up to
   2^53 - 1. `engine-core.js` parses every result with a check and throws on any larger integer
   instead of rounding it. Today's results are far inside that; a façade whose result could exceed
@@ -452,6 +465,20 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   position is my best performer?" is what a portfolio screen is for. Features aren't cut to hit a
   budget.
 
+## Mortgage convention (`src/app/mortgage_screen.nova`, M-web2)
+- Loan amount = home price − down payment (the down payment must be less than the price; a blank
+  down payment is 0). Term in whole years, 1–50. The payment is **principal and interest only**:
+  no property tax, insurance or PMI yet.
+- The loan math is the amortization screen's (`tvm.pmt` + `am.schedule_table`); a test checks
+  payment and totals against `amortization_screen.calculate` on the same loan, and the payment
+  against an exact-fraction reference.
+- With extra payments, the saving is against **the same loan with no extra payments**: time
+  saved = the difference in payoff months, interest saved = the difference in total interest.
+- The yearly table's interest and principal columns add up exactly to the schedule's totals.
+- The chart is yearly stacked bars (principal below, interest above), heights =
+  value × plot height / the tallest year's total, rounded half-up; bar edges are rounded
+  positions of i × plot width / n, so bars tile the plot and never overlap.
+
 ## Amortization rules (`src/finance/amortization.nova`)
 - **Magnitudes, not signed cash flows.** Principal, payment, extra and lump sums are positive
   money, and rows report positive amounts. To use a TVM payment, which is negative, pass
@@ -568,7 +595,10 @@ Scientific, units, TVM, amortization, compound interest, amortization CSV export
 - src/app — NovaLang screen façades (one per screen; all the screen's math)
 - src/host/app.py — the Tkinter host (formatting, drawing, CSV only)
 - src/host/web_bridge.py — the browser host's Python doorway to app.calculate (Pyodide)
-- web/ — the website: engine/ (Web Worker, engine core, client), test.html, pinned Pyodide
+- src/host/web_render.py — the website's HTML for a form and a result (build and browser)
+- src/app/mortgage_screen.nova — the mortgage calculator (M-web2; desktop tab and web page)
+- web/ — the website: pages/ (templates), site.css, engine/ (Web Worker, engine core, client,
+  page controller), test.html, pinned Pyodide
 - tools/build_web.py — builds web/dist/ (engine bundle + SHA-256 manifest)
 - tests/web/ — desktop-vs-browser parity (make_reference.py, parity_test.mjs)
 - src/storage — presets, scenarios, local DB (post-v1)

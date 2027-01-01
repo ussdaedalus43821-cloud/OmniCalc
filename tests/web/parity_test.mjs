@@ -14,7 +14,9 @@
 //      from the manifest, both as loaded;
 //   2. runs every reference case (tests/web/make_reference.py) and requires
 //      the answer to be byte-for-byte the desktop's canonical JSON, error
-//      messages included, and to survive the browser's JSON parsing exactly;
+//      messages and result HTML included, and to survive the browser's JSON
+//      parsing exactly; and for each calculator page, that the answer the
+//      build pre-rendered into it is byte-for-byte the browser engine's;
 //   3. runs OmniCalc's whole NovaLang test suite (tests/**/*.nova) inside
 //      Pyodide, with the same fail-closed rules as tools/run_tests.py.
 // Exits 1 on any mismatch or failure.
@@ -111,6 +113,7 @@ const canonical = pyodide.globals.get("_omnicalc_canonical");
 // 2. Every reference case, twice: the first call loads the screen's facade.
 let matched = 0;
 const timings = {};
+const prerendered = [];
 for (const item of reference.cases) {
   const label = item.screen + " (" + item.kind + ") " + JSON.stringify(item.inputs).slice(0, 80);
   let answer;
@@ -129,9 +132,24 @@ for (const item of reference.cases) {
   matched += 1;
   if (item.kind === "example") {
     timings[item.screen] = answer.ms;
+    // A calculator page must arrive with exactly this answer pre-rendered.
+    const page = (config.pages || {})[item.screen];
+    if (page) {
+      const built = fs.readFileSync(path.join(dist, page), "utf8");
+      if (typeof answer.html !== "string" || !built.includes(answer.html)) {
+        fail(page + ": the pre-rendered answer differs from the browser engine's");
+      } else {
+        prerendered.push(page);
+      }
+    }
   }
 }
 console.log(matched + " of " + reference.cases.length + " cases identical to the desktop app");
+const pages = Object.values(config.pages || {});
+if (prerendered.length !== pages.length) {
+  fail("pages checked: " + prerendered.join(", ") + " of " + pages.join(", "));
+}
+console.log("Pre-rendered answers identical to the browser engine's on: " + prerendered.join(", "));
 console.log("Calculate time in Pyodide (example inputs, warm): "
   + Object.entries(timings).map(([screen, ms]) => screen + " " + ms + " ms").join(", "));
 
