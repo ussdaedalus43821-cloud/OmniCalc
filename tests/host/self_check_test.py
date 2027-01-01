@@ -38,6 +38,16 @@ def random_inputs(rng, screen):
         return [money(rng, 1, 5000000), str(rng.randint(0, 300000) / 10000), str(rng.randint(1, 100))]
     if screen == "sales_tax":
         return [money(rng, 0, 100000000), str(rng.randint(0, 150000) / 10000)]
+    if screen == "investments":
+        rows = []
+        prices = {}
+        for _ in range(rng.randint(1, 4)):
+            symbol = rng.choice(["VTI", "BND", "QQQ"])
+            cost = rng.randint(100, 50000)
+            prices.setdefault(symbol, money(rng, cost // 2, cost * 3))
+            rows.append([symbol, str(rng.randint(1, 20000) / 100), money(rng, cost, cost), prices[symbol],
+                         "20{:02d}-{:02d}-{:02d}".format(rng.randint(0, 26), rng.randint(1, 12), rng.randint(1, 28))])
+        return [rows, "2027-01-01"]
     mode = rng.choice(["of", "is_what", "change"])
     return [mode, str(rng.randint(-10 ** 9, 10 ** 9) / 1000), str(rng.choice([1, -1]) * rng.randint(1, 10 ** 9) / 1000)]
 

@@ -1,0 +1,55 @@
+# module: investment_check
+# expect: 19
+#
+# The Investments self-check: CAGR and XIRR proved inside their 0.01%
+# rounding two independent ways (powers and roots; logs and exponentials),
+# exact ties settled by the half-up rule, and each method broken in turn.
+
+import "../../tools/check.nova" as t
+import "../../src/check/powers.nova" as pw
+import "../../src/check/series.nova" as se
+import "../../src/check/self_check.nova" as sc
+import "../../src/app/investments_screen.nova" as screen
+
+# ---- the two toolkits on known constants
+let two = pw.root(2, 1, 2, 30)
+t.check("powers: sqrt 2 is certified between its bounds", [pw.sign(pw.sub(pw.power({lo: two.lo, hi: two.lo, e: two.e}, 2, 40), pw.exact(2), 40)), pw.sign(pw.sub(pw.power({lo: two.hi, hi: two.hi, e: two.e}, 2, 40), pw.exact(2), 40))], [-1, 1])
+t.check("powers: sqrt 2 to 29 digits", str(two.lo)[0:29], "14142135623730950488016887242")
+t.check("series: ln 2 to 30 places", se.ln_scaled(2, 1, 30), [693147180559945309417232121458, 693147180559945309417232121459])
+t.check("series: e to 30 places", se.exp_scaled([pow(10, 30), pow(10, 30)], 30), [2718281828459045235360287471352, 2718281828459045235360287471353])
+let l = se.ln_scaled(10001, 10000, 30)
+let grown = se.exp_scaled([l[0] * 36500, l[1] * 36500], 30)
+let powered = pw.power(pw.fraction(10001, 10000, 30), 36500, 30)
+t.check("1.0001^36500 agrees both ways to 24 digits", str(grown[0])[0:24], str(powered.lo)[0:24])
+
+def run(typed, faults) {
+    let result = screen.calculate(typed[0], typed[1])
+    return sc.verify("investments", typed, result, faults)
+}
+let example = [[["VTI", "10", "150.00", "195.17", "2023-01-15"], ["VTI", "5", "180.00", "195.17", "2023-08-01"], ["BND", "2.4", "210.50", "220.10", "2022-06-30"]], "2027-01-01"]
+let checked = run(example, [])
+t.check("the example portfolio: verified", checked.status, "verified")
+t.check("its returns: XIRR 5.42%, CAGR 0.99%, portfolio 4.56%", [checked.answer.returns, checked.answer.portfolio], [[542, 99], 456])
+
+# ---- exact answers and ties
+t.check("a 0.005% gain over a year is exactly on the edge: rounds up to 0.01%", run([[["A", "1", "200.00", "200.01", "2026-01-01"]], "2027-01-01"], []).methods[1].returns, [1])
+t.check("the same tie, by logs and exponentials", run([[["A", "1", "200.00", "200.01", "2026-01-01"]], "2027-01-01"], []).methods[2].returns, [1])
+let tie = run([[["A", "1", "200.00", "200.01", "2026-01-01"]], "2027-01-01"], [])
+t.check("its money-weighted return: the float XIRR says 0.00% and is outvoted", [tie.status, tie.outvoted, tie.answer.portfolio], ["majority", 1, 1])
+t.check("quadrupling over two years: exactly 100.00% (a perfect square)", run([[["A", "1", "100.00", "400.00", "2025-01-01"]], "2027-01-01"], []).answer.returns, [10000])
+t.check("worth nothing: -100.00%, every method", run([[["A", "1", "100.00", "0.00", "2025-06-01"], ["A", "1", "100.00", "0.00", "2026-06-01"]], "2027-01-01"], []).answer, {total_cost: 20000, total_value: 0, returns: [-10000], portfolio: -10000})
+t.check("too large to annualize (a doubling in a day): shown as -", run([[["A", "1", "10.00", "20.00", "2026-12-31"]], "2027-01-01"], []).answer.returns, ["-"])
+let long_hold = run([[["A", "3", "50.00", "1.00", "1987-01-11"], ["A", "1", "50.00", "1.00", "2000-01-01"]], "2027-01-01"], [])
+t.check("a 40-year loss, several lots: verified", [long_hold.status, long_hold.answer.returns], ["verified", [-1068]])
+
+# ---- each method broken in turn, and a shown return a hundredth off
+t.check("method 1 broken: outvoted", [run(example, [1]).status, run(example, [1]).outvoted], ["majority", 1])
+t.check("method 2 broken: outvoted", [run(example, [2]).status, run(example, [2]).outvoted], ["majority", 2])
+t.check("method 3 broken: outvoted", [run(example, [3]).status, run(example, [3]).outvoted], ["majority", 3])
+t.check("all three broken: no number", run(example, [1, 2, 3]).status, "failed")
+let off = screen.calculate(example[0], example[1])
+off.rows[0][8].value = off.rows[0][8].value + 1
+let outcome = sc.verify("investments", example, off, [])
+t.check("a return shown 0.01% high: outvoted, the proved one is shown", [outcome.status, outcome.outvoted, outcome.answer.returns], ["majority", 1, [542, 99]])
+
+t.finish()

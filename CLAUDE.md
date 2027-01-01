@@ -563,9 +563,19 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   showing (no waiting there).
 - `verify(screen, inputs, result, faults)`: `faults` breaks methods on purpose for tests
   (`tests/check/`, `tests/host/self_check_test.py`). Hosts pass [].
-- Answers with no exact fraction (XIRR, CAGR, sin, log on the desktop-only screens, not yet
-  checked): Sean's rule is that each method proves, with whole numbers only, that the true answer
-  lies inside the shown rounded value.
+- Answers with no exact fraction: Sean's rule ("prove it's inside the rounding") is that each
+  method proves, with whole numbers only, that the true answer lies inside the shown rounded value.
+  - **Investments** (`src/check/investment_check.nova`, PR 23): every annualized return (CAGR,
+    XIRR) and the portfolio XIRR. Method 2 (`powers.nova`): whole-number powers and certified roots
+    on decimal intervals, e.g. a CAGR edge e by comparing (1 + e)^days with (value / cost)^365.
+    Method 3 (`series.nova`): ln and exp by series with a proved tail bound. Each finds the 0.01%
+    whose two rounding edges hold the true return, at 30 to 240 digits; rational answers and exact
+    ties are settled exactly by the half-up rule. Also the cost and value totals, in exact cents.
+  - Returns above 1,048,576% a year, and money-weighted ones below -99.99%, show "-" (a float
+    can't give their digits; before, such a portfolio stopped the screen with an XIRR error).
+  - XNPV is not shown on any screen; it is used only inside XIRR's root search, whose shown result
+    is what the proof covers.
+  - Still to do: the Math screen (sin, ln, sqrt and other irrationals in any expression).
 
 ## Amortization rules (`src/finance/amortization.nova`)
 - **Magnitudes, not signed cash flows.** Principal, payment, extra and lump sums are positive

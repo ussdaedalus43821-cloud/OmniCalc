@@ -1,0 +1,186 @@
+# src/check/powers.nova - method 2's toolkit for irrational answers: proofs
+# by POWERS AND ROOTS, in whole numbers (Sean: "prove it's inside the
+# rounding", 2027-01-01).
+#
+# A value is an interval {lo, hi, e}: whole numbers lo <= hi, standing for
+# every real v with lo * 10^e <= v <= hi * 10^e. Every operation rounds lo
+# down and hi up, so the true value never leaves its interval; with `digits`
+# significant digits kept, an interval is only a few units in its last
+# digit wide. An answer is proved when an interval lies wholly on one side
+# of a rounding boundary. No floats decide anything: a float is used only as
+# a first guess for a root, which Newton steps then sharpen and whole-number
+# powers then certify.
+#
+# Shared with nothing: method 3 (series.nova) proves the same answers with
+# logarithms and exponentials instead, and the calculator (method 1) uses
+# binary floats.
+
+def ceil_div(n, d) {
+    return 0 - ((0 - n) // d)
+}
+
+def digit_count(n) {
+    let m = abs(n)
+    if m == 0 {
+        return 0
+    }
+    return len(str(m))
+}
+
+# At most `digits` significant digits: lo rounded down, hi rounded up.
+export def norm(v, digits) {
+    let big = abs(v.lo)
+    if abs(v.hi) > big {
+        big = abs(v.hi)
+    }
+    let n = digit_count(big)
+    if n <= digits {
+        return v
+    }
+    let s = pow(10, n - digits)
+    return {lo: v.lo // s, hi: ceil_div(v.hi, s), e: v.e + n - digits}
+}
+
+export def exact(n) {
+    return {lo: n, hi: n, e: 0}
+}
+
+# p / q (q > 0) to `digits` significant digits.
+export def fraction(p, q, digits) {
+    let shift = digits + digit_count(q) - digit_count(p) + 1
+    if shift < 0 {
+        shift = 0
+    }
+    let s = pow(10, shift)
+    return norm({lo: p * s // q, hi: ceil_div(p * s, q), e: 0 - shift}, digits)
+}
+
+# Both at exponent min(a.e, b.e).
+def aligned(a, b) {
+    if a.e == b.e {
+        return [a, b]
+    }
+    if a.e < b.e {
+        let s = pow(10, b.e - a.e)
+        return [a, {lo: b.lo * s, hi: b.hi * s, e: a.e}]
+    }
+    let s = pow(10, a.e - b.e)
+    return [{lo: a.lo * s, hi: a.hi * s, e: b.e}, b]
+}
+
+# A term far below the other's last digit only widens it by one unit.
+def negligible(small, big) {
+    let top = digit_count(abs(small.lo) + abs(small.hi)) + small.e
+    return top + 2 < big.e
+}
+
+export def add(a, b, digits) {
+    if negligible(a, b) {
+        return norm({lo: b.lo - 1, hi: b.hi + 1, e: b.e}, digits)
+    }
+    if negligible(b, a) {
+        return norm({lo: a.lo - 1, hi: a.hi + 1, e: a.e}, digits)
+    }
+    let pair = aligned(a, b)
+    return norm({lo: pair[0].lo + pair[1].lo, hi: pair[0].hi + pair[1].hi, e: pair[0].e}, digits)
+}
+
+export def negated(a) {
+    return {lo: 0 - a.hi, hi: 0 - a.lo, e: a.e}
+}
+
+export def sub(a, b, digits) {
+    return add(a, negated(b), digits)
+}
+
+export def mul(a, b, digits) {
+    let p = [a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi]
+    let lo = p[0]
+    let hi = p[0]
+    for x in p {
+        if x < lo {
+            lo = x
+        }
+        if x > hi {
+            hi = x
+        }
+    }
+    return norm({lo: lo, hi: hi, e: a.e + b.e}, digits)
+}
+
+# a^n for a whole n >= 0, by squaring. a must not straddle 0.
+export def power(a, n, digits) {
+    let result = exact(1)
+    let base = a
+    let k = n
+    while k > 0 {
+        if k % 2 == 1 {
+            result = mul(result, base, digits + 4)
+        }
+        k = k // 2
+        if k > 0 {
+            base = mul(base, base, digits + 4)
+        }
+    }
+    return norm(result, digits)
+}
+
+# 1 / a, for a wholly positive or wholly negative.
+export def reciprocal(a, digits) {
+    if a.lo <= 0 and a.hi >= 0 {
+        throw("powers: reciprocal of an interval around 0")
+    }
+    let n = digit_count(a.hi) + digits + 2
+    let s = pow(10, n)
+    return norm({lo: s // a.hi, hi: ceil_div(s, a.lo), e: 0 - n - a.e}, digits)
+}
+
+# 1 when wholly positive, -1 when wholly negative, 0 when it can't tell.
+export def sign(a) {
+    if a.lo > 0 {
+        return 1
+    }
+    if a.hi < 0 {
+        return -1
+    }
+    return 0
+}
+
+# One point of the interval (its middle), as an exact interval.
+def middle(a) {
+    return {lo: (a.lo + a.hi) // 2, hi: (a.lo + a.hi) // 2, e: a.e}
+}
+
+# Bounds on t = (p / q)^(1 / n) for whole p, q, n > 0: an interval [t_lo,
+# t_hi] with t_lo^n < p/q < t_hi^n PROVED by whole-number powers. The first
+# guess is a float; Newton's method then doubles the correct digits per
+# step, and the last step is certified. {} if it can't be certified.
+export def root(p, q, n, digits) {
+    let x = fraction(p, q, digits + 8)
+    if n == 1 {
+        return x
+    }
+    let guess = pow(p / q, 1 / n)
+    let scale = 17
+    let t = norm({lo: floor(guess * pow(10, scale)), hi: floor(guess * pow(10, scale)), e: 0 - scale}, digits + 8)
+    let good = 15
+    while good < digits + 6 {
+        # t - (t^n - x) / (n t^(n-1)), at the point t
+        let below = power(t, n - 1, digits + 10)
+        let top = sub(mul(below, t, digits + 10), x, digits + 10)
+        let newton_step = mul(top, reciprocal(mul(below, exact(n), digits + 10), digits + 10), digits + 10)
+        t = middle(norm(sub(t, newton_step, digits + 10), digits + 8))
+        good = 2 * good
+    }
+    let widen = {k: 2}
+    for attempt = 1 to 3 {
+        let unit = pow(10, widen.k)
+        let t_lo = {lo: t.lo - unit, hi: t.lo - unit, e: t.e}
+        let t_hi = {lo: t.lo + unit, hi: t.lo + unit, e: t.e}
+        if sign(sub(power(t_lo, n, digits + 6), x, digits + 6)) < 0 and sign(sub(power(t_hi, n, digits + 6), x, digits + 6)) > 0 {
+            return norm({lo: t_lo.lo, hi: t_hi.lo, e: t.e}, digits)
+        }
+        widen["k"] = widen.k + 3
+    }
+    return {}
+}
