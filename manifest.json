@@ -19,8 +19,8 @@
   },
   {
    "path": "src/app/investments_screen.nova",
-   "sha256": "4f6e2a724ddca7ba94c2342aad1d1e9ef5d5335d84c75338e22b396e24d17ebc",
-   "bytes": 9540
+   "sha256": "00cac1002a3e1e3742032f5e05c6d525a5a159641f55e6139ef8e0be4f0e0be8",
+   "bytes": 10204
   },
   {
    "path": "src/app/loan_view.nova",

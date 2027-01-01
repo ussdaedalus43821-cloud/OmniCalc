@@ -30,6 +30,7 @@ let ASSUMPTIONS = [
     "Cost basis = shares x cost per share summed over a symbol's lots, rounded once to the cent; value likewise at the current price.",
     "Annualized return: one dated lot = CAGR over actual days / 365; several dated lots = money-weighted (XIRR); blank dates = not shown.",
     "Portfolio return = XIRR of every purchase and today's total value, shown only when every lot has a date.",
+    "A position or portfolio worth $0 has lost everything: a -100% return, stated exactly (there is no XIRR root to find).",
     "Allocation weights are whole basis points that sum to exactly 100.00% (largest remainder)."
 ]
 
@@ -68,6 +69,12 @@ def sort_by_date(flows) {
 # computed from data in hand). With no usable guess (nothing gained or lost
 # yet, or a zero value) the full search runs.
 def money_weighted(lots, value_minor, as_of, unit) {
+    # Worth nothing now: everything was lost, a -100% return. XIRR has no
+    # root then (every flow is an outlay; the return tends to -100%, never
+    # reaching it), so it is stated exactly instead (Genesis, 2027-01-01).
+    if value_minor == 0 {
+        return {num: 0 - rates.MICRO, den: 1}
+    }
     let flows = []
     let span = {cost: 0, first: as_of}
     for lot in lots {
@@ -194,10 +201,17 @@ export def calculate(rows, as_of_text) {
         }
     }
 
-    let weights = inv.allocation_of_values(position_values)
     let allocation_rows = []
-    for w in weights {
-        append(allocation_rows, [w.symbol, w.value.minor, {value: w.weight_bp, scale: PERCENT_SCALE}])
+    if totals.value > 0 {
+        let weights = inv.allocation_of_values(position_values)
+        for w in weights {
+            append(allocation_rows, [w.symbol, w.value.minor, {value: w.weight_bp, scale: PERCENT_SCALE}])
+        }
+    } else {
+        # Nothing is worth anything, so there are no weights to show ("-").
+        for p in position_values {
+            append(allocation_rows, [p.symbol, 0, {}])
+        }
     }
     return {
         currency: inputs.CURRENCY,
