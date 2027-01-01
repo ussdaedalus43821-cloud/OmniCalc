@@ -4,9 +4,12 @@
     python3 tools/build_web.py [--out web/dist] [--pyodide local|cdn]
 
 What goes in:
-  - web/test.html and web/engine/*.js (the page, the worker and its client);
+  - the calculator pages (web_render.PAGES, from web/pages/), each with its
+    form and example answer already filled in by src/host/web_render.py on
+    this machine's CPython, plus web/pages/index.html, web/site.css, the
+    engine test page web/test.html and web/engine/*.js;
   - bundle/: the desktop app's own calculation files, copied byte for byte
-    from the repo - src/host/{__init__,app,nova_runtime,web_bridge}.py, every
+    from the repo - src/host/{__init__,app,nova_runtime,web_bridge,web_render}.py, every
     src/**/*.nova, src/math/units.json, and from the pinned submodule
     vendor/Nova_Lang/novalang.py plus the three tools/ files its type gate
     loads at runtime (nova-typecheck.py, nova_ast.py, nova_scope.py);
@@ -27,7 +30,7 @@ To try it on your own computer:
     cd web && npm ci && cd ..
     python3 tools/build_web.py
     python3 -m http.server --directory web/dist 8000
-then open http://localhost:8000/test.html
+then open http://localhost:8000/ (or /mortgage.html, or the engine test page /test.html)
 """
 
 import argparse
@@ -40,21 +43,40 @@ import sys
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
-from src.host import nova_runtime  # noqa: E402
+from src.host import app, nova_runtime, web_render  # noqa: E402
 
 WEB_DIR = os.path.join(REPO_ROOT, "web")
-HOST_FILES = ["__init__.py", "app.py", "nova_runtime.py", "web_bridge.py"]
+HOST_FILES = ["__init__.py", "app.py", "nova_runtime.py", "web_bridge.py", "web_render.py"]
 # novalang.py's type gate loads tools/nova-typecheck.py by path
 # (novalang.py load_tool), and that imports nova_ast and nova_scope.
 NOVA_FILES = ["novalang.py", "tools/nova-typecheck.py", "tools/nova_ast.py", "tools/nova_scope.py"]
 # What pyodide.js loads at startup (Pyodide 0.28).
 PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
-PAGE_FILES = ["test.html", "engine/engine-core.js", "engine/worker.js", "engine/client.js"]
+PAGE_FILES = ["test.html", "site.css", "engine/engine-core.js", "engine/worker.js", "engine/client.js", "engine/page.js"]
+FORM_MARK = "<!-- omnicalc:form -->"
+ANSWER_MARK = "<!-- omnicalc:answer -->"
+RESULT_MARK = "<!-- omnicalc:result -->"
 
 
 def pinned_pyodide_version():
     with open(os.path.join(WEB_DIR, "package.json"), encoding="utf-8") as handle:
         return json.load(handle)["devDependencies"]["pyodide"]
+
+
+def render_page(template_path, screen_key):
+    """A calculator page with its form and its example answer filled in, by
+    the same renderer the browser runs (src/host/web_render.py) on the same
+    engine (app.calculate on the desktop's example inputs)."""
+    with open(template_path, encoding="utf-8") as handle:
+        template = handle.read()
+    for mark in (FORM_MARK, ANSWER_MARK, RESULT_MARK):
+        if template.count(mark) != 1:
+            raise SystemExit("{} needs exactly one {}".format(template_path, mark))
+    result = app.calculate(screen_key, *app.default_inputs(screen_key))
+    rendered = web_render.render_result(screen_key, result)
+    page = template.replace(FORM_MARK, web_render.render_form(screen_key))
+    page = page.replace(ANSWER_MARK, rendered["answer"])
+    return page.replace(RESULT_MARK, rendered["details"])
 
 
 def bundle_paths():
@@ -108,6 +130,10 @@ def build(out_dir, pyodide_mode):
 
     for name in PAGE_FILES:
         copy(os.path.join(WEB_DIR, name), os.path.join(out_dir, name))
+    copy(os.path.join(WEB_DIR, "pages", "index.html"), os.path.join(out_dir, "index.html"))
+    for screen_key, page_name in sorted(web_render.PAGES.items()):
+        with open(os.path.join(out_dir, page_name), "w", encoding="utf-8") as handle:
+            handle.write(render_page(os.path.join(WEB_DIR, "pages", page_name), screen_key))
     if pyodide_mode == "local":
         for name in PYODIDE_FILES:
             copy(os.path.join(runtime_dir, name), os.path.join(out_dir, "pyodide", name))
@@ -123,7 +149,7 @@ def build(out_dir, pyodide_mode):
         "novalang_commit": nova_runtime.PINNED_COMMIT,
         "files": files,
     }
-    config = {"pyodide_version": pyodide_version, "pyodide_index_url": index_url}
+    config = {"pyodide_version": pyodide_version, "pyodide_index_url": index_url, "pages": web_render.PAGES}
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=1)
         handle.write("\n")

@@ -2,8 +2,9 @@
 
 Run: python3 -m unittest discover -s tests/host -p "*_test.py" -t .
 
-- src/host/web_bridge.py (the Python the browser runs) does no arithmetic at
-  all, checked the same way as app.py.
+- src/host/web_bridge.py and src/host/web_render.py (the Python the browser
+  runs) do no arithmetic at all, checked the same way as app.py, and the
+  renderer escapes what it shows.
 - web/engine/*.js and the test page's script do no arithmetic: after
   comments and strings are removed, none of - * / % (or ++ -- += -= *= /= %=),
   Math., Number(, parseInt, parseFloat, BigInt(, toFixed, template strings or
@@ -28,12 +29,12 @@ import unittest
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO_ROOT)
 
-from src.host import nova_runtime, web_bridge  # noqa: E402
+from src.host import app, nova_runtime, web_bridge, web_render  # noqa: E402
 from tests.host.bridge_test import is_string_concatenation  # noqa: E402
 from tools import build_web  # noqa: E402
 
 WEB_DIR = os.path.join(REPO_ROOT, "web")
-JS_FILES = ["engine/engine-core.js", "engine/worker.js", "engine/client.js"]
+JS_FILES = ["engine/engine-core.js", "engine/worker.js", "engine/client.js", "engine/page.js"]
 FORBIDDEN_JS = ["++", "--", "+=", "-=", "*=", "/=", "%=", "-", "*", "/", "%", "`",
                 "Math.", "Number(", "parseInt", "parseFloat", "BigInt(", "toFixed"]
 
@@ -68,17 +69,35 @@ def inline_scripts(html):
 
 
 class WebHostTest(unittest.TestCase):
-    def test_web_bridge_does_no_arithmetic(self):
-        with open(web_bridge.__file__, encoding="utf-8") as handle:
-            tree = ast.parse(handle.read())
+    def test_web_bridge_and_renderer_do_no_arithmetic(self):
         arithmetic = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow)
         offenders = []
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, arithmetic):
-                if isinstance(node.op, ast.Add) and is_string_concatenation(node):
-                    continue
-                offenders.append("line {}".format(node.lineno))
-        self.assertEqual(offenders, [], "arithmetic in web_bridge.py breaks the bridge contract")
+        for module in (web_bridge, web_render):
+            with open(module.__file__, encoding="utf-8") as handle:
+                tree = ast.parse(handle.read())
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, arithmetic):
+                    if isinstance(node.op, ast.Add) and is_string_concatenation(node):
+                        continue
+                    offenders.append("{} line {}".format(os.path.basename(module.__file__), node.lineno))
+        self.assertEqual(offenders, [], "arithmetic in the web host breaks the bridge contract")
+
+    def test_rendered_html_escapes_what_it_shows(self):
+        result = app.calculate("mortgage", *app.default_inputs("mortgage"))
+        result["answer_payment"] = {"before": "<script>", "amount": 1, "after": "&"}
+        rendered = web_render.render_result("mortgage", result)
+        self.assertNotIn("<script>", rendered["answer"] + rendered["details"])
+        self.assertIn("&lt;script&gt;<strong>$0.01</strong>&amp;", rendered["answer"])
+
+    def test_the_mortgage_page_arrives_with_its_answer(self):
+        page = build_web.render_page(os.path.join(WEB_DIR, "pages", "mortgage.html"), "mortgage")
+        self.assertNotIn("omnicalc:", page)
+        self.assertIn("Your monthly payment is <strong>$2,022.62</strong>.", page)
+        self.assertIn('value="400,000.00"', page)
+        self.assertEqual(page.count("class=\"ad-slot"), 2)
+        # On a phone the answer comes before the form, so it's on the first screen.
+        self.assertLess(page.index("Your monthly payment is"), page.index("<form"))
+        self.assertLess(page.index("<form"), page.index("<svg"))
 
     def test_the_js_checker_catches_arithmetic(self):
         self.assertIn("*", strip_js("const x = a * b;"))
@@ -131,8 +150,9 @@ class WebHostTest(unittest.TestCase):
             self.assertRegex(pinned, r"^\d+\.\d+\.\d+$", "pin an exact Pyodide release")
             self.assertEqual(config["pyodide_version"], pinned)
             self.assertEqual(config["pyodide_index_url"], "https://cdn.jsdelivr.net/pyodide/v{}/full/".format(pinned))
-            for name in build_web.PAGE_FILES:
+            for name in build_web.PAGE_FILES + ["index.html"] + list(web_render.PAGES.values()):
                 self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
+            self.assertEqual(config["pages"], web_render.PAGES)
 
     def test_build_refuses_to_replace_a_folder_that_is_not_a_build(self):
         with tempfile.TemporaryDirectory() as scratch:

@@ -4,6 +4,7 @@
 # of its own.
 #
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova amortization 200000.00 6.5 360 0
+#   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova mortgage 400000 80000 6.5 30 0
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova savings fv 10000 500 7 30 ""
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova refinance 200000 6.5 360 1264.14 5.0 360 6000
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova debt_payoff '[["Card","6000","24.99","150"]]' 700 avalanche
@@ -12,6 +13,7 @@
 # (debt_payoff's and investments' row lists, and math's units table, are passed as one JSON argument.)
 
 import "../src/app/amortization_screen.nova" as amortization
+import "../src/app/mortgage_screen.nova" as mortgage
 import "../src/app/savings_screen.nova" as savings
 import "../src/app/refinance_screen.nova" as refinance
 import "../src/app/debt_payoff_screen.nova" as debt_payoff
@@ -20,12 +22,14 @@ import "../src/app/math_screen.nova" as math_screen
 
 let given = args()
 if len(given) == 0 {
-    throw("usage: calc_cli.nova <amortization|savings|refinance|debt_payoff|investments|math> <inputs as typed...>")
+    throw("usage: calc_cli.nova <amortization|mortgage|savings|refinance|debt_payoff|investments|math> <inputs as typed...>")
 }
 let screen = given[0]
 let inputs = given[1:]
 if screen == "amortization" and len(inputs) == 4 {
     print(json.dumps(amortization.calculate(inputs[0], inputs[1], inputs[2], inputs[3])))
+} else if screen == "mortgage" and len(inputs) == 5 {
+    print(json.dumps(mortgage.calculate(inputs[0], inputs[1], inputs[2], inputs[3], inputs[4])))
 } else if screen == "savings" and len(inputs) == 6 {
     print(json.dumps(savings.calculate(inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5])))
 } else if screen == "refinance" and len(inputs) == 7 {

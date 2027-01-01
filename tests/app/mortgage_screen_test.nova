@@ -1,0 +1,86 @@
+# module: mortgage_screen
+# expect: 29
+#
+# The mortgage screen. Its loan math is the amortization screen's, so the
+# canonical case is checked against amortization_screen.calculate() on the
+# same loan, and the payment against an independent value: 320,000 at
+# 6.5% / 12 over 360 months is 2,022.617675... by P r / (1 - (1 + r)^-n) in
+# exact fractions (Python `fractions`), so 2,022.62 rounded half-up.
+
+import "../../tools/check.nova" as t
+import "../../src/app/mortgage_screen.nova" as screen
+import "../../src/app/amortization_screen.nova" as amortization
+
+let r = screen.calculate("400,000", "80,000", "6.5", "30", "")
+let same = amortization.calculate("320,000", "6.5", "360", "")
+t.check("loan amount = price - down payment", r.loan_amount, 32000000)
+t.check("payment (independent reference)", r.payment, 202262)
+t.check("payment matches the amortization screen", r.payment, same.payment)
+t.check("total interest matches the amortization screen", r.total_interest, same.total_interest)
+t.check("total paid matches the amortization screen", r.total_paid, same.total_paid)
+t.check("the answer starts with the payment", r.answer_payment, {before: "Your monthly payment is ", amount: 202262, after: "."})
+t.check("then the interest and the time", r.answer_interest, {before: "You'll pay ", amount: 40814064, after: " in interest, and the loan is paid off in 30 years."})
+t.check("no extra payments: no saving line", r.answer_saving, {before: "", after: ""})
+
+let interest_sum = 0
+let principal_sum = 0
+for y in r.rows {
+    interest_sum = interest_sum + y[1]
+    principal_sum = principal_sum + y[2]
+}
+t.check("30 yearly rows", len(r.rows), 30)
+t.check("yearly interest adds up to the total exactly", interest_sum, r.total_interest)
+t.check("yearly principal adds up to the loan exactly", principal_sum, r.loan_amount)
+t.check("first year", r.rows[0], [1, 2069468, 357676, 31642324])
+t.check("the last year ends at a zero balance", r.rows[29][3], 0)
+t.check("the monthly schedule is there too", len(r.extra_tables[0].rows), 360)
+
+let c = r.chart
+let tallest = 0
+let fits = true
+let tiles = true
+for i = 0 to len(c.bars) - 1 {
+    let b = c.bars[i]
+    if b.lower.height + b.upper.height > tallest {
+        tallest = b.lower.height + b.upper.height
+    }
+    if b.upper.y + b.upper.height != b.lower.y or b.lower.y + b.lower.height != c.plot.top + c.plot.height {
+        fits = false
+    }
+    if i > 0 and c.bars[i - 1].x + c.bars[i - 1].width >= b.x {
+        tiles = false
+    }
+}
+t.check("one bar per year", len(c.bars), 30)
+t.check("the tallest bar fills the plot", tallest, c.plot.height)
+t.check("each bar sits on the baseline, interest stacked on principal", fits, true)
+t.check("bars never overlap", tiles, true)
+t.check("the last bar ends inside the plot", c.bars[29].x + c.bars[29].width <= c.plot.left + c.plot.width, true)
+t.check("year labels: 1, every 5th, and the last", len(c.labels), 7)
+let short_labels = []
+for label in screen.calculate("300000", "60000", "6", "26", "").chart.labels {
+    append(short_labels, label.text)
+}
+t.check("a 5th year right before the last isn't labelled (no overlap)", short_labels, ["1", "5", "10", "15", "20", "26"])
+
+let e = screen.calculate("400000", "80000", "6.5", "30", "200")
+let e_same = amortization.calculate("320000", "6.5", "360", "200")
+t.check("extra payments: payoff month matches the amortization screen", e.payoff_period, e_same.payoff_period)
+t.check("extra payments: the saving is against the same loan with none", e.answer_saving, {before: "Your extra payments pay it off 6 years 7 months sooner and save ", amount: same.total_interest - e_same.total_interest, after: " in interest."})
+
+let tiny = screen.calculate("400000", "80000", "6.5", "30", "0.01")
+let tiny_same = amortization.calculate("320000", "6.5", "360", "0.01")
+t.check("a tiny extra payment doesn't claim an earlier payoff", tiny.answer_saving, {before: "Your extra payments save ", amount: same.total_interest - tiny_same.total_interest, after: " in interest, but the loan is still paid off in the same month."})
+
+t.check("duration: years and months", [screen.duration_text(291), screen.duration_text(13), screen.duration_text(12), screen.duration_text(5)], ["24 years 3 months", "1 year 1 month", "1 year", "5 months"])
+
+def down_too_big() { screen.calculate("300,000", "300,000", "6.5", "30", "") }
+t.check_throws("a down payment of the whole price is rejected", down_too_big, "down payment must be less than the home price")
+def zero_price() { screen.calculate("0", "", "6.5", "30", "") }
+t.check_throws("a zero home price is rejected", zero_price, "home price must be more than 0")
+def no_term() { screen.calculate("300,000", "60,000", "6.5", "0", "") }
+t.check_throws("a zero-year term is rejected", no_term, "loan term in years must be 1-50")
+def bad_rate() { screen.calculate("300,000", "60,000", "6.5%", "30", "") }
+t.check_throws("a typed % sign is rejected with the field name", bad_rate, "interest rate \"6.5%\" is not a number")
+
+t.finish()

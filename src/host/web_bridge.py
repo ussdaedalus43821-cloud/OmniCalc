@@ -9,10 +9,12 @@ strings and JSON through and does NO arithmetic, like app.py
 
 JavaScript calls (web/engine/engine-core.js):
     boot()                          -> JSON: {novalang, screens}
-    calculate_json(key, inputs)     -> JSON: {ok: true, result, ms} or {ok: false, error, ms}
+    calculate_json(key, inputs)     -> JSON: {ok: true, result, html: {answer, details}, ms}
+                                       or {ok: false, error, ms}
 
-Results are exactly what app.calculate returns (ints, scales, strings), so
-the browser formats them the same way the desktop does: minor + scale -> text.
+Results are exactly what app.calculate returns (ints, scales, strings). For a
+screen that has a web page (web_render.PAGES) the answer also carries the
+result's HTML from src/host/web_render.py, the same renderer the build uses.
 """
 
 import json
@@ -24,7 +26,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fi
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
-from src.host import app, nova_runtime  # noqa: E402
+from src.host import app, nova_runtime, web_render  # noqa: E402
 
 
 def describe_field(field):
@@ -70,4 +72,8 @@ def calculate_json(screen_key, inputs_json):
         result = app.calculate(screen_key, *inputs)
     except app.CalculationError as error:
         return json.dumps({"ok": False, "error": str(error), "ms": "{:.1f}".format(app.elapsed_ms(start))})
-    return json.dumps({"ok": True, "result": result, "ms": "{:.1f}".format(app.elapsed_ms(start))})
+    ms = "{:.1f}".format(app.elapsed_ms(start))
+    answer = {"ok": True, "result": result, "ms": ms}
+    if screen_key in web_render.PAGES:
+        answer["html"] = web_render.render_result(screen_key, result)
+    return json.dumps(answer)
