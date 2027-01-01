@@ -1,0 +1,45 @@
+name: pages
+
+# Publishes the website on every merge to main: builds web/dist, runs the
+# desktop-vs-browser parity gate, and only if it passes, puts the build on the
+# gh-pages branch, which GitHub Pages serves at
+# https://ussdaedalus43821-cloud.github.io/OmniCalc/
+# (Settings > Pages > Source: "Deploy from a branch", branch gh-pages, / (root)).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build, check and publish the website
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the pinned Pyodide (web/package-lock.json)
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Build the website
+        run: python3 tools/build_web.py --out web/dist
+      - name: Parity gate (never publish a build that differs from the desktop)
+        run: |
+          python3 tests/web/make_reference.py reference.json
+          node tests/web/parity_test.mjs web/dist reference.json
+      - name: Publish web/dist to the gh-pages branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/publish_pages.sh web/dist

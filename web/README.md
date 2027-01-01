@@ -5,7 +5,22 @@ The website runs OmniCalc's own NovaLang engine in your browser, with
 interpreter and the same `.nova` files as the desktop app, so the answers are
 the same to the last digit. Nothing you type is sent to a server.
 
-This first version is an engine test page, not the finished site.
+The site is published from the `gh-pages` branch at
+https://ussdaedalus43821-cloud.github.io/OmniCalc/ after every merge to
+`main` (`.github/workflows/pages.yml`), but only if the build passes the
+desktop-vs-browser parity check first.
+
+## Turning the site on (once)
+
+GitHub only serves the site after this one-time setting. Do it after the
+first merge that includes the publishing workflow, once the "pages" run on the
+Actions tab has finished:
+
+1. Open the OmniCalc repository on github.com.
+2. Tap **Settings** (the gear near the top), then **Pages** in the left menu.
+3. Under **Build and deployment**, set **Source** to **Deploy from a branch**.
+4. Under **Branch**, pick **gh-pages** and **/ (root)**, then tap **Save**.
+5. After a minute or two the page shows the site's address.
 
 ## Try it on your own computer
 
@@ -37,6 +52,9 @@ check on every pull request ("Browser engine parity").
   fingerprints, loads them into Pyodide and calls the desktop's `app.calculate`.
 - `engine/worker.js`: runs the engine in the background so the page never freezes.
 - `engine/client.js`: what a page uses to talk to the worker.
+- `pages/`: the calculator page templates and the home page.
+- `site.css`: the site's styles (phone first).
+- `engine/page.js`: a calculator page's controller.
 - `test.html`: the engine test page.
 - `package.json`, `package-lock.json`: the exact Pyodide release.
 

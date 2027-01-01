@@ -150,6 +150,10 @@ def build(out_dir, pyodide_mode):
         "files": files,
     }
     config = {"pyodide_version": pyodide_version, "pyodide_index_url": index_url, "pages": web_render.PAGES}
+    # GitHub Pages runs Jekyll unless this file exists, and Jekyll drops
+    # files whose names start with "_" (like bundle/src/host/__init__.py).
+    with open(os.path.join(out_dir, ".nojekyll"), "w", encoding="utf-8") as handle:
+        handle.write("")
     with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=1)
         handle.write("\n")

@@ -188,6 +188,13 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   included, to be byte-for-byte identical. It also runs the whole `tests/**/*.nova` suite inside
   Pyodide under `tools/run_tests.py`'s rules. Locally:
   `cd web && npm ci && cd .. && python3 tools/build_web.py && python3 tests/web/make_reference.py /tmp/ref.json && node tests/web/parity_test.mjs web/dist /tmp/ref.json`.
+- **Publishing** (M-web3): `.github/workflows/pages.yml` runs on every merge to `main`: build,
+  parity gate, then `tools/publish_pages.sh` adds one ordinary commit of `web/dist` to the
+  `gh-pages` branch (never force-pushed; unchanged files are stored once). GitHub Pages serves that
+  branch at https://ussdaedalus43821-cloud.github.io/OmniCalc/ once Settings > Pages is set to
+  "Deploy from a branch", `gh-pages`, `/ (root)`. The build writes `.nojekyll`, because Pages'
+  Jekyll step would drop files starting with `_` (`bundle/src/host/__init__.py`). Every page path is
+  relative, so the site works under `/OmniCalc/` or at a domain's root.
 - **Known limits:** a first visit downloads about 5.5 MB compressed (Pyodide's WebAssembly and
   Python standard library; cached afterwards). Pyodide is roughly 1.5x slower than CPython on the
   same machine. The parity test runs under Node, not a real browser; the test page
