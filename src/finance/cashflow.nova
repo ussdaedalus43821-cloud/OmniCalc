@@ -35,9 +35,12 @@
 #   N = sum over periods j of c_j * D^j * G^(K - j)   (K = last period)
 # is an integer. Runs of equal consecutive flows collapse into one
 # closed-form term, so a 360-payment schedule costs a few pow() calls per
-# evaluation. NPV is rounded half-up once, at the end.
+# evaluation. NPV is rounded half-up once, at the end. When the powers would
+# pass NovaLang's 4,000-digit cap, certified bounds (src/core/bounds.nova)
+# give the same exact rounded NPV and residual sign; there is no float path.
 
 import "../core/numbers.nova" as numbers
+import "../core/bounds.nova" as bounds
 import "../core/money.nova" as money
 import "../core/rates.nova" as rates
 import "../core/dates.nova" as dates
@@ -187,30 +190,101 @@ def exact_npv_fits(shape, numerator, den) {
     return numbers.pow_fits(d, shape.last) and numbers.pow_fits(g, shape.last)
 }
 
-# NPV in minor units, as a float, by Horner's method. Used when the exact
-# integer powers would pass the 4,000-digit cap.
-def npv_float(shape, numerator, den) {
+# Past the cap: certified bounds on NPV (src/core/bounds.nova), from the
+# runs of equal flows. For r > 0, x = D / G < 1 and a run's sum of x^j over
+# first..final is (x^first - x^(final+1)) * G / num. For r < 0, y = G / D < 1:
+# P = NPV * y^K = sum c_j y^(K-j), a run contributing
+# (y^(K-final) - y^(K-first+1)) * D / (-num), and NPV = P / y^K.
+# Returns {num_lo, num_hi, den} (NPV between num_lo / den and num_hi / den)
+# for r > 0, or {p_lo, p_hi, scale, y_lo, y_hi} for r < 0; {} when this
+# precision can't bound it.
+def npv_bounds(shape, numerator, den, bits) {
+    let d = den * MICRO
+    let g = d + numerator
+    let one = pow(2, bits)
+    let p = [d, g]
+    if numerator < 0 {
+        p = [g, d]
+    }
+    let lo = 0
+    let hi = 0
+    for run in shape.runs {
+        let e = [run[0], run[1] + 1]
+        if numerator < 0 {
+            e = [shape.last - run[1], shape.last - run[0] + 1]
+        }
+        let a = bounds.power_bounds(p[0], p[1], e[0], bits)
+        let b = bounds.power_bounds(p[0], p[1], e[1], bits)
+        let c = run[2]
+        if c > 0 {
+            lo = lo + c * (a[0] - b[1])
+            hi = hi + c * (a[1] - b[0])
+        } else {
+            lo = lo + c * (a[1] - b[0])
+            hi = hi + c * (a[0] - b[1])
+        }
+    }
+    if numerator > 0 {
+        return {num_lo: lo * g, num_hi: hi * g, den: numerator * one}
+    }
+    let y = bounds.power_bounds(g, d, shape.last, bits)
+    if y[0] <= 0 {
+        return {}
+    }
+    return {p_lo: lo * d, p_hi: hi * d, scale: 0 - numerator, y_lo: y[0], y_hi: y[1]}
+}
+
+# The sign of NPV past the cap; 0 when no precision separates it from zero
+# (the rate tried is the root to far more digits than any answer shows).
+def bounded_sign(shape, numerator, den) {
+    let bits = bounds.start_bits()
+    while bits <= bounds.max_bits() {
+        let b = npv_bounds(shape, numerator, den, bits)
+        if "den" in b {
+            if sign(b.num_lo) == sign(b.num_hi) {
+                return sign(b.num_lo)
+            }
+        } else if "scale" in b {
+            if sign(b.p_lo) == sign(b.p_hi) {
+                return sign(b.p_lo)
+            }
+        }
+        bits = bits * 2
+    }
+    return 0
+}
+
+# NPV past the cap, rounded half-up to a minor unit, exactly.
+def bounded_npv_minor(shape, numerator, den) {
+    let bits = bounds.start_bits()
+    while bits <= bounds.max_bits() {
+        let b = npv_bounds(shape, numerator, den, bits)
+        let agreed = []
+        if "den" in b {
+            agreed = bounds.agreed_rounding([[b.num_lo, b.den], [b.num_hi, b.den]], money.round_half_up_whole)
+        } else if "scale" in b {
+            # NPV = P / y^K with P between p_lo and p_hi (over scale * one) and
+            # y^K between y_lo and y_hi (over one): its extremes are at the corners.
+            agreed = bounds.agreed_rounding([[b.p_lo, b.scale * b.y_lo], [b.p_lo, b.scale * b.y_hi], [b.p_hi, b.scale * b.y_lo], [b.p_hi, b.scale * b.y_hi]], money.round_half_up_whole)
+        }
+        if len(agreed) == 1 {
+            return agreed[0]
+        }
+        bits = bits * 2
+    }
+    throw("cashflow: this NPV can't be pinned down to the last minor unit, so no number is shown")
+}
+
+def residual_sign(shape, numerator, den) {
     if numerator == 0 {
         let total = 0
         for c in shape.coeffs {
             total = total + c
         }
-        return total
+        return sign(total)
     }
-    let r = numerator / (den * MICRO)
-    let x = 1 / (1 + r)
-    let acc = 0.0
-    let j = shape.last
-    while j >= 0 {
-        acc = acc * x + shape.coeffs[j]
-        j = j - 1
-    }
-    return acc
-}
-
-def residual_sign(shape, numerator, den) {
     if not exact_npv_fits(shape, numerator, den) {
-        return sign(npv_float(shape, numerator, den))
+        return bounded_sign(shape, numerator, den)
     }
     return sign(npv_numerator(shape, numerator, den))
 }
@@ -226,12 +300,15 @@ def reduced(numerator, denominator) {
 
 # NPV at r = numerator / (den * MICRO), rounded half-up to a minor unit.
 def npv_minor(shape, numerator, den) {
-    if not exact_npv_fits(shape, numerator, den) {
-        let value = npv_float(shape, numerator, den)
-        if value >= 0 {
-            return floor(value + 0.5)
+    if numerator == 0 {
+        let total = 0
+        for c in shape.coeffs {
+            total = total + c
         }
-        return 0 - floor((0 - value) + 0.5)
+        return total
+    }
+    if not exact_npv_fits(shape, numerator, den) {
+        return bounded_npv_minor(shape, numerator, den)
     }
     let g = den * MICRO + numerator
     return money.round_half_up(npv_numerator(shape, numerator, den), pow(g, shape.last))

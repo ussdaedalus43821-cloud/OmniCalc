@@ -1,0 +1,130 @@
+# src/core/bounds.nova - exact answers past NovaLang's 4,000-digit cap.
+#
+# tvm and cashflow raise (1 + r) to the n-th power as exact integers. For a
+# long run at a rate with a big denominator (3.3333% a year is 11,111 /
+# 4,000,000 a month, so 1,200 months is a 7,900-digit power) those integers
+# pass the cap, and the old fallback was the float closed form, which can
+# land a cent off (Genesis, 2027-01-01: year 81 of a 100-year savings plan).
+#
+# This replaces the floats with CERTIFIED BOUNDS. For x = (p / q)^n with
+# 0 < p <= q, power_bounds() gives integers lo <= x * 2^bits <= hi, by
+# exponentiation by squaring that rounds every lower-bound product DOWN and
+# every upper-bound product UP. Each caller's quantity is a monotone
+# function of x (linear or a ratio of linear terms whose pole is outside
+# the interval), so the true value lies between its values at lo and hi.
+# Rounding is monotone too, so when both ends round to the same minor unit,
+# that IS the exact rounded answer - not an approximation of it. When they
+# don't (the interval straddles a rounding boundary), the precision doubles
+# and it tries again, up to MAX_BITS. If even that can't separate them, it
+# throws rather than guess. No floats anywhere.
+
+let START_BITS = 128
+# 4,096 bits keep every square under 2,500 digits, well inside the cap.
+let MAX_BITS = 4096
+
+def ceil_div(numerator, denominator) {
+    return 0 - ((0 - numerator) // denominator)
+}
+
+# [lo, hi] with lo <= (p / q)^n * 2^bits <= hi and 0 <= lo <= hi <= 2^bits,
+# for integers 0 <= p <= q, q > 0 and n >= 0.
+export def power_bounds(p, q, n, bits) {
+    if p < 0 or q <= 0 or p > q or n < 0 {
+        throw("bounds: power_bounds needs 0 <= p <= q, q > 0 and n >= 0")
+    }
+    let one = pow(2, bits)
+    let lo = one
+    let hi = one
+    let base_lo = (p * one) // q
+    let base_hi = ceil_div(p * one, q)
+    let e = n
+    while e > 0 {
+        if e % 2 == 1 {
+            lo = (lo * base_lo) // one
+            hi = ceil_div(hi * base_hi, one)
+        }
+        e = e // 2
+        if e > 0 {
+            base_lo = (base_lo * base_lo) // one
+            base_hi = ceil_div(base_hi * base_hi, one)
+        }
+    }
+    if hi > one {
+        hi = one
+    }
+    return [lo, hi]
+}
+
+# The exact value of f at x = (p / q)^n, rounded by `rounder`.
+#   f(inputs, scaled_x, one) returns [numerator, denominator] for the value
+#   at x = scaled_x / one, or [] where scaled_x is outside f's domain (its
+#   pole); f must be monotone in x on the domain.
+#   rounder(numerator, denominator) is a monotone rounding to an integer
+#   (money.round_half_up, money.round_ceiling, ...).
+export def rounded_at_power(p, q, n, f, inputs, rounder, what) {
+    let bits = START_BITS
+    while bits <= MAX_BITS {
+        let x = power_bounds(p, q, n, bits)
+        let one = pow(2, bits)
+        let at_lo = f(inputs, x[0], one)
+        let at_hi = f(inputs, x[1], one)
+        if len(at_lo) == 2 and len(at_hi) == 2 {
+            let a = rounder(at_lo[0], at_lo[1])
+            if a == rounder(at_hi[0], at_hi[1]) {
+                return a
+            }
+        }
+        bits = bits * 2
+    }
+    throw(what + ": this result can't be pinned down to the last minor unit, so no number is shown")
+}
+
+def sign(value) {
+    if value > 0 {
+        return 1
+    }
+    if value < 0 {
+        return -1
+    }
+    return 0
+}
+
+# The sign of g at x = (p / q)^n, where g(inputs, scaled_x, one) returns an
+# integer with the sign of the quantity and g is monotone in x. Returns 0
+# when no precision up to MAX_BITS separates it from zero - only solvers
+# use this, and a residual that small means the rate tried IS the root to
+# far more digits than any answer shows.
+export def sign_at_power(p, q, n, g, inputs) {
+    let bits = START_BITS
+    while bits <= MAX_BITS {
+        let x = power_bounds(p, q, n, bits)
+        let one = pow(2, bits)
+        let s = sign(g(inputs, x[0], one))
+        if s == sign(g(inputs, x[1], one)) {
+            return s
+        }
+        bits = bits * 2
+    }
+    return 0
+}
+
+# Rounds each [numerator, denominator] in `candidates` and returns the
+# common result, or [] when they differ. For interval quotients, whose
+# extremes are among a few candidate ratios.
+export def agreed_rounding(candidates, rounder) {
+    let first = rounder(candidates[0][0], candidates[0][1])
+    for c in candidates {
+        if rounder(c[0], c[1]) != first {
+            return []
+        }
+    }
+    return [first]
+}
+
+export def start_bits() {
+    return START_BITS
+}
+
+export def max_bits() {
+    return MAX_BITS
+}
