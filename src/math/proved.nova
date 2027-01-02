@@ -1634,6 +1634,19 @@ def result_of(tree, v, label, children_stepped) {
     return out
 }
 
+def exact_op(op, a, b) {
+    if op == "+" {
+        return sci.add(a, b)
+    }
+    if op == "-" {
+        return sci.sub(a, b)
+    }
+    if op == "*" {
+        return sci.mul(a, b)
+    }
+    return sci.divide(a, b)
+}
+
 def eval_node(tree, options) {
     let kind = tree.node
     if kind == "num" {
@@ -1771,17 +1784,14 @@ def eval_node(tree, options) {
     if not is_range(a) and not is_range(b) {
         # exact when the fraction fits 4,000 digits; past that (1e-3000 -
         # 2^-10000 needs a 6,000-digit denominator) worked as a range below
+        if size(a.num) + size(a.den) + size(b.num) + size(b.den) < 3900 {
+            # short enough that no product can pass 4,000 digits
+            v = exact_op(tree.op, a, b)
+            return result_of(tree, v, label, stepped)
+        }
         let fits = {yes: true}
         try {
-            if tree.op == "+" {
-                v = sci.add(a, b)
-            } else if tree.op == "-" {
-                v = sci.sub(a, b)
-            } else if tree.op == "*" {
-                v = sci.mul(a, b)
-            } else {
-                v = sci.divide(a, b)
-            }
+            v = exact_op(tree.op, a, b)
         } catch problem {
             if not ("too many digits" in str(problem)) {
                 throw(str(problem))
@@ -1871,6 +1881,21 @@ export def proof_line(has_range, has_steps, notes) {
 }
 
 # text -> {value, display, exact_text, notes, work, proof, places, proved}.
+# Only numbers and + - * / ^, negation and ! (no names or functions).
+def plain(tree) {
+    let kind = tree.node
+    if kind == "num" {
+        return true
+    }
+    if kind == "neg" or kind == "fact" {
+        return plain(tree.arg)
+    }
+    if kind == "bin" {
+        return plain(tree.left) and plain(tree.right)
+    }
+    return false
+}
+
 export def evaluate(text, options) {
     let settings = {angle: "rad"}
     if type(options) == "dict" and "angle" in options {
@@ -1880,6 +1905,19 @@ export def evaluate(text, options) {
         fail("angle must be rad or deg")
     }
     let tree = sci.parse(sci.tokenize(text))
+    # plain arithmetic on numbers (no names, no functions): the exact engine
+    # alone gives the same exact answer, with no steps to prove
+    if plain(tree) {
+        let quick = {kind: ""}
+        try {
+            quick = sci.eval_ast(tree, settings)
+        } catch problem {
+            quick = {kind: ""}
+        }
+        if quick.kind == "exact" {
+            return {value: quick, display: sci.display(quick, DIGITS), exact_text: sci.exact_text(quick), notes: [], work: [], proof: proof_line(false, false, []), places: LEVELS[0], proved: false}
+        }
+    }
     CTX["cache"] = {}
     for i = 0 to len(LEVELS) - 1 {
         CTX["places"] = LEVELS[i]
