@@ -1,0 +1,1828 @@
+# src/check/math_powers.nova - method 2 of the Math screen's self-check.
+#
+# Works the expression again from its parsed form, on its own values: exact
+# rationals {n, d}, or decimal intervals {lo, hi, e} from powers.nova (every
+# real v with lo 10^e <= v <= hi 10^e, a set number of significant digits,
+# rounded outward). Its functions share nothing with the calculator
+# (src/math/proved.nova) or with method 3 (math_series.nova):
+#   pi   the Bailey-Borwein-Plouffe series
+#   ln 2 sum 1 / (k 2^k)
+#   exp  exp(x) = 2^k exp(r), x = k ln 2 + r, Taylor series for exp(r)
+#   ln   ln x = k ln 2 + 2^j ln(m^(1 / 2^j)): certified square roots until
+#        m is within 10^-6 of 1, then the series for ln(1 + u)
+#   sin, cos  after taking out multiples of 2 pi, divide by 3^8, use the
+#        Taylor series, then the triple-angle formulas eight times
+#   atan Euler's series, sum 2^(2n) (n!)^2 / (2n + 1)! y^(2n+1) / (1 + y^2)^(n+1)
+# Digits rise from 40 to 640 until both ends of the answer show the same 12
+# significant digits; what 640 can't decide follows the calculator's rules
+# (0 for a value that is zero to every digit; a whole number under floor,
+# round or mod proved by the same identities and growth, retried at 1,280,
+# else an error), so the answers can be compared.
+
+import "./powers.nova" as pw
+import "../math/scientific.nova" as sci
+import "./math_format.nova" as fmt
+
+let LEVELS = [40, 80, 160, 320, 640]
+let MAX_EXP = 5000
+# above 10^1200 (e^2763): refused, as the calculator refuses it
+let BIG_EXP = 2763
+let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
+let STATE = {digits: 40, final: false, retry: false, cache: {}, notes: [], steps: [], ids: []}
+
+def fail(message) {
+    throw("math2: " + message)
+}
+# A whole-number or domain-edge decision the digits can't settle: more
+# digits, once more at 1,280, then an error; never a guessed value.
+def edge(what) {
+    if not STATE.final {
+        undecided(what)
+    }
+    if not STATE.retry {
+        throw("math2: retry: " + what)
+    }
+    fail(what + " can't be decided at 1280 places")
+}
+def undecided(what) {
+    throw("math2: undecided: " + what)
+}
+def ceil_div(a, b) {
+    return 0 - ((0 - a) // b)
+}
+def size(n) {
+    if n == 0 {
+        return 0
+    }
+    return len(str(abs(n)))
+}
+def ten(k) {
+    return pow(10, k)
+}
+def gcd(a, b) {
+    let x = abs(a)
+    let y = abs(b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+
+# ================================================================ exact values
+def q(a, b) {
+    if b == 0 {
+        fail("division by zero")
+    }
+    let n1 = a
+    let d1 = b
+    if d1 < 0 {
+        n1 = 0 - n1
+        d1 = 0 - d1
+    }
+    let g = gcd(n1, d1)
+    if g > 1 {
+        n1 = n1 // g
+        d1 = d1 // g
+    }
+    return {kind: "q", n: n1, d: d1}
+}
+def is_q(v) {
+    return v.kind == "q"
+}
+def qadd(a, b) {
+    return q(a.n * b.d + b.n * a.d, a.d * b.d)
+}
+def qmul(a, b) {
+    return q(a.n * b.n, a.d * b.d)
+}
+def qneg(a) {
+    return q(0 - a.n, a.d)
+}
+def qdiv(a, b) {
+    if b.n == 0 {
+        fail("division by zero")
+    }
+    return q(a.n * b.d, a.d * b.n)
+}
+
+# ================================================================ intervals
+def places() {
+    return STATE.digits + 24
+}
+def iv(v) {
+    if is_q(v) {
+        if v.n == 0 {
+            return {kind: "iv", lo: 0, hi: 0, e: 0}
+        }
+        if size(v.d) - size(abs(v.n)) > 3500 {
+            # below 10^-3500: within 10^-3600 of 0, on its own side, as the
+            # calculator keeps it (its ends would need 10^4000 and more)
+            let sg = 1
+            if v.n < 0 {
+                sg = -1
+            }
+            return tiny_iv(sg)
+        }
+        let r = pw.fraction(v.n, v.d, places())
+        return {kind: "iv", lo: r.lo, hi: r.hi, e: r.e}
+    }
+    return v
+}
+def tiny_iv(sg) {
+    if sg > 0 {
+        return with_sign({kind: "iv", lo: 0, hi: 1, e: -3600}, 1)
+    }
+    return with_sign({kind: "iv", lo: -1, hi: 0, e: -3600}, -1)
+}
+def wrap(r) {
+    return {kind: "iv", lo: r.lo, hi: r.hi, e: r.e}
+}
+# The sign an interval is known to have: from its ends, or carried from
+# where it was made (exp(-10^9) is [0, 10^-digits] and above 0). 0 when
+# unknown.
+def sign_of(v) {
+    if v.lo > 0 or (v.lo == 0 and "ls" in v and v.ls) {
+        return 1
+    }
+    if v.hi < 0 or (v.hi == 0 and "hs" in v and v.hs) {
+        return -1
+    }
+    if "sign" in v {
+        return v.sign
+    }
+    return 0
+}
+def with_sign(v, sgn) {
+    if sgn != 0 and v.lo <= 0 and v.hi >= 0 {
+        v["sign"] = sgn
+        # the known side bounds the far end at 0
+        if sgn > 0 {
+            v["lo"] = 0
+        } else {
+            v["hi"] = 0
+        }
+    }
+    return v
+}
+
+def vadd(a, b) {
+    let same = 0
+    if sign_of(a) == sign_of(b) {
+        same = sign_of(a)
+    }
+    let r = with_sign(wrap(pw.add(a, b, places())), same)
+    # a term known above 0 keeps the sum strictly above the other's lower
+    # end (5 + exp(-7000) is above 5, however little), and below 0 below
+    # its upper end
+    for pair in [[a, b], [b, a]] {
+        let t = pair[0]
+        let other = pair[1]
+        if sign_of(t) > 0 {
+            let floor_end = at_e(other.lo, other.e, r.e, false)
+            if floor_end > r.lo {
+                r["lo"] = floor_end
+            }
+            r["ls"] = true
+        }
+        if sign_of(t) < 0 {
+            let ceil_end = at_e(other.hi, other.e, r.e, true)
+            if ceil_end < r.hi {
+                r["hi"] = ceil_end
+            }
+            r["hs"] = true
+        }
+    }
+    if lo_open(a) or lo_open(b) {
+        r["ls"] = true
+    }
+    if hi_open(a) or hi_open(b) {
+        r["hs"] = true
+    }
+    return r
+}
+# n 10^e written at exponent e2, rounded down (or up).
+def at_e(n, e, e2, up) {
+    if e >= e2 {
+        return n * ten(e - e2)
+    }
+    if up {
+        return ceil_div(n, ten(e2 - e))
+    }
+    return n // ten(e2 - e)
+}
+def lo_open(v) {
+    if "ls" in v and v.ls {
+        return true
+    }
+    return sign_of(v) > 0 and v.lo <= 0
+}
+def hi_open(v) {
+    if "hs" in v and v.hs {
+        return true
+    }
+    return sign_of(v) < 0 and v.hi >= 0
+}
+def vsub(a, b) {
+    return vadd(a, vneg(b))
+}
+def vmul(a, b) {
+    return keep_open(with_sign(wrap(pw.mul(a, b, places())), sign_of(a) * sign_of(b)), a, b)
+}
+# Open ends through a product with a nonzero point (ends that meet): kept
+# for a point above 0, swapped below.
+def keep_open(r, a, b) {
+    for pair in [[a, b], [b, a]] {
+        let point = pair[0]
+        let other = pair[1]
+        if point.lo == point.hi and point.lo != 0 and not lo_open(point) and not hi_open(point) {
+            let ls = lo_open(other)
+            let hs = hi_open(other)
+            if point.lo < 0 {
+                ls = hi_open(other)
+                hs = lo_open(other)
+            }
+            if ls {
+                r["ls"] = true
+            }
+            if hs {
+                r["hs"] = true
+            }
+            return r
+        }
+    }
+    return r
+}
+def vneg(a) {
+    let r = with_sign(wrap(pw.negated(a)), 0 - sign_of(a))
+    if hi_open(a) {
+        r["ls"] = true
+    }
+    if lo_open(a) {
+        r["hs"] = true
+    }
+    return r
+}
+def vdiv(a, b) {
+    if pw.sign(b) == 0 {
+        if STATE.final {
+            fail("division by zero")
+        }
+        undecided("divisor")
+    }
+    let r = with_sign(wrap(pw.mul(a, pw.reciprocal(b, places()), places())), sign_of(a) * sign_of(b))
+    if b.lo == b.hi and not lo_open(b) and not hi_open(b) {
+        return keep_open(r, a, {kind: "iv", lo: b.lo, hi: b.hi, e: 0})
+    }
+    return r
+}
+def vint(k) {
+    return {kind: "iv", lo: k, hi: k, e: 0}
+}
+def vsign(a) {
+    return pw.sign(a)
+}
+# From a fixed-point pair at 10^-s.
+def from_fixed(lo, hi, s) {
+    return wrap(pw.norm({lo: lo, hi: hi, e: 0 - s}, places()))
+}
+# The exact ends of an interval as rationals [n, d] with d a power of 10.
+def ends(a) {
+    if a.e >= 0 {
+        return [a.lo * ten(a.e), a.hi * ten(a.e), 1]
+    }
+    return [a.lo, a.hi, ten(0 - a.e)]
+}
+# Its middle as an exact {n, d}, and half its width as {n, d}.
+def middle(a) {
+    let x = ends(a)
+    return [q(x[0] + x[1], 2 * x[2]), q(x[1] - x[0], 2 * x[2])]
+}
+def widen(a, w) {
+    let k = iv(w)
+    return wrap(pw.norm({lo: pw.sub(a, k, places()).lo, hi: pw.add(a, k, places()).hi, e: pw.add(a, k, places()).e}, places()))
+}
+def widen_both(a, w) {
+    let low = pw.sub(a, iv(w), places() + 4)
+    let high = pw.add(a, iv(w), places() + 4)
+    let low_end = ends(low)
+    let high_end = ends(high)
+    # at a common scale
+    let d = low_end[2]
+    if high_end[2] > d {
+        d = high_end[2]
+    }
+    let lo = low_end[0] * (d // low_end[2])
+    let hi = high_end[1] * (d // high_end[2])
+    return from_fixed(lo, hi, size(d) - 1)
+}
+
+# ================================================================ constants
+def remember(key, build) {
+    let name = key + ":" + str(STATE.digits)
+    if name in STATE.cache {
+        return STATE.cache[name]
+    }
+    let v = build()
+    STATE.cache[name] = v
+    return v
+}
+
+# pi by Bailey-Borwein-Plouffe.
+def pi_iv() {
+    def build() {
+        let s_ = places() + 6
+        let scale = ten(s_)
+        let lo = 0
+        let hi = 0
+        let k = 0
+        let p16 = 1
+        while p16 < 100 * scale {
+            let base = 8 * k
+            let top = 4 * (base + 4) * (base + 5) * (base + 6) - 2 * (base + 1) * (base + 5) * (base + 6) - (base + 1) * (base + 4) * (base + 6) - (base + 1) * (base + 4) * (base + 5)
+            let bottom = (base + 1) * (base + 4) * (base + 5) * (base + 6) * p16
+            lo = lo + scale * top // bottom
+            hi = hi + ceil_div(scale * top, bottom)
+            k = k + 1
+            p16 = p16 * 16
+        }
+        return from_fixed(lo, hi + 2, s_)
+    }
+    return remember("pi", build)
+}
+
+# ln 2 = sum over k >= 1 of 1 / (k 2^k); the tail after term K is below it.
+def ln2_iv() {
+    def build() {
+        let s_ = places() + 6
+        let scale = ten(s_)
+        let lo = 0
+        let k = 0
+        let p2 = 1
+        let last = scale
+        while last > 0 {
+            k = k + 1
+            p2 = p2 * 2
+            last = scale // (k * p2)
+            lo = lo + last
+        }
+        return from_fixed(lo, lo + k + 2, s_)
+    }
+    return remember("ln2", build)
+}
+
+# ================================================================ exp, ln
+# exp(a / b) for an exact 0 <= a / b < 1, Taylor; the tail is below 2 x last term.
+def exp_small(a, b, s_) {
+    let scale = ten(s_)
+    let t_lo = scale
+    let t_hi = scale
+    let lo = scale
+    let hi = scale
+    let j = 0
+    while t_hi > 1 {
+        j = j + 1
+        t_lo = t_lo * a // (b * j)
+        t_hi = ceil_div(t_hi * a, b * j)
+        lo = lo + t_lo
+        hi = hi + t_hi
+    }
+    return [lo, hi + 3]
+}
+
+# 2^k as an interval (exact), k any whole number.
+def two_to(k) {
+    if k >= 0 {
+        return vint(pow(2, k))
+    }
+    return wrap(pw.fraction(1, pow(2, 0 - k), places() + 4))
+}
+
+# exp of an exact x = a / b.
+def exp_at(a, b) {
+    let whole = a // b
+    if whole < 0 - MAX_EXP {
+        # below e^-5000: between 0 and a unit of the last place, above 0
+        return with_sign(from_fixed(0, 1, places()), 1)
+    }
+    if whole >= BIG_EXP {
+        fail(BEYOND)
+    }
+    let l2 = ln2_iv()
+    let m = middle(l2)[0]
+    # k = floor(x / ln 2), from the middle of ln 2 (any nearby k works)
+    let k = (a * m.d) // (b * m.n)
+    let r = vsub(iv(q(a, b)), vmul(vint(k), l2))
+    let rm = middle(r)
+    let s_ = places() + 6
+    let pair = exp_small(rm[0].n, rm[0].d, s_)
+    if rm[0].n < 0 {
+        pair = [pair[0], pair[1]]
+    }
+    let core = from_fixed(pair[0], pair[1], s_)
+    # exp(r) moves by at most exp(1) x its input's half-width: widen by 3w
+    let w = qmul(rm[1], q(3 * ten(0), 1))
+    let core_w = widen_both(core, qmul(w, q(3, 1)))
+    return vmul(core_w, two_to(k))
+}
+
+def exp_iv(x) {
+    # |x| < 10^-(P+1), P = places + 8: e^x is within a unit of 1 there
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end == 0 or size(big_end) + x.e < 0 - (p_ + 1) {
+        return with_sign({kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}, 1)
+    }
+    let e_ = ends(x)
+    let low = exp_at(e_[0], e_[2])
+    let high = exp_at(e_[1], e_[2])
+    return with_sign(hull(low, high), 1)
+}
+
+# The smallest interval holding a's lower end and b's upper end.
+def hull(a, b) {
+    let x = ends(a)
+    let y = ends(b)
+    let d = x[2]
+    if y[2] > d {
+        d = y[2]
+    }
+    return from_fixed(x[0] * (d // x[2]), y[1] * (d // y[2]), size(d) - 1)
+}
+
+# ln(1 + u) for an exact small u = a / b, |u| < 10^-5: alternating series.
+def ln1p_small(a, b, s_) {
+    # ln(1 + u) = u - u^2/2 + u^3/3 - ..., u = a / b, |u| <= 1/100: the
+    # powers of u as intervals rounded outward; once a power is under one
+    # unit the rest adds up to less than 1.1 units
+    let scale = ten(s_)
+    let p_lo = scale * a // b
+    let p_hi = ceil_div(scale * a, b)
+    let lo = p_lo
+    let hi = p_hi
+    let k = 1
+    while abs(p_lo) > 1 or abs(p_hi) > 1 {
+        k = k + 1
+        let c1 = p_lo * a
+        let c2 = p_hi * a
+        let small = c1
+        let large = c2
+        if c2 < c1 {
+            small = c2
+            large = c1
+        }
+        p_lo = small // b
+        p_hi = ceil_div(large, b)
+        if k % 2 == 0 {
+            lo = lo - ceil_div(p_hi, k)
+            hi = hi - p_lo // k
+        } else {
+            lo = lo + p_lo // k
+            hi = hi + ceil_div(p_hi, k)
+        }
+    }
+    return [lo - k - 3, hi + k + 3]
+}
+
+# ln of an exact x = a / b > 0, a != b.
+def ln_at(a, b) {
+    let p_ = places() + 8
+    if size(b) - size(abs(a - b)) > p_ + 1 {
+        # a / b = 1 + u with |u| < 10^-P: ln(1 + u) is u times a factor
+        # within 10^-P of 1, on u's side of 0
+        let sg = 1
+        if a < b {
+            sg = -1
+        }
+        let factor = {kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}
+        return with_sign(vmul(iv(q(a - b, b)), factor), sg)
+    }
+    # near 1, ln(1 + u) straight from its series, at enough places that the
+    # small answer keeps its significant digits
+    let near = abs(a - b)
+    if near * 100 < b {
+        let s_ = places() + 6 + size(b) - size(near)
+        let pair = ln1p_small(a - b, b, s_)
+        return from_fixed(pair[0], pair[1], s_)
+    }
+    # x = 2^k m with 1 <= m < 2
+    let k = 0
+    let top = a
+    let bottom = b
+    while top >= 2 * bottom {
+        bottom = 2 * bottom
+        k = k + 1
+    }
+    while top < bottom {
+        top = 2 * top
+        k = k - 1
+    }
+    let lnm = vint(0)
+    if top != bottom {
+        # m^(1 / 2^j) within 10^-5 of 1, certified by powers
+        let j = 17
+        let extra = size(pow(2, j)) + 4
+        let root = pw.root(top, bottom, pow(2, j), places() + extra)
+        if not ("lo" in root) {
+            fail("could not certify a root")
+        }
+        let r_ = wrap(root)
+        let x = ends(r_)
+        let s_ = places() + extra + 4
+        let low = ln1p_small(x[0] - x[2], x[2], s_)
+        let high = ln1p_small(x[1] - x[2], x[2], s_)
+        lnm = vmul(from_fixed(low[0], high[1], s_), vint(pow(2, j)))
+    }
+    if k == 0 {
+        return lnm
+    }
+    return vadd(vmul(vint(k), ln2_iv()), lnm)
+}
+
+def ln_iv(x) {
+    if vsign(x) <= 0 {
+        if x.hi > 0 and not STATE.final {
+            undecided("ln near zero")
+        }
+        fail("ln of zero or a negative number is not a real number")
+    }
+    let e_ = ends(x)
+    let low = {}
+    let high = {}
+    if e_[0] == e_[2] {
+        low = vint(0)
+    } else {
+        low = ln_at(e_[0], e_[2])
+    }
+    if e_[1] == e_[2] {
+        high = vint(0)
+    } else {
+        high = ln_at(e_[1], e_[2])
+    }
+    return hull(low, high)
+}
+
+# ================================================================ sin, cos, atan
+def sin_cos_small(a, b, s_) {
+    # |a / b| < 10^-3: sin by t - t^3/6 + t^5/120 - ..., cos by 1 - t^2/2 + ...
+    # Alternating with shrinking terms: the value is within the first term
+    # left out; each term is rounded up, at most one unit off.
+    let scale = ten(s_)
+    let x = abs(a)
+    let t2n = x * x
+    let t2d = b * b
+    let sine = scale * x // b
+    let term = ceil_div(scale * x, b)
+    let cosine = scale
+    let cterm = scale
+    let k = 0
+    while term > 1 or cterm > 1 {
+        k = k + 1
+        term = ceil_div(term * t2n, t2d * (2 * k) * (2 * k + 1))
+        cterm = ceil_div(cterm * t2n, t2d * (2 * k - 1) * (2 * k))
+        if k % 2 == 1 {
+            sine = sine - term
+            cosine = cosine - cterm
+        } else {
+            sine = sine + term
+            cosine = cosine + cterm
+        }
+    }
+    let slack = k + 3
+    let sv = from_fixed(sine - slack, sine + slack, s_)
+    if a < 0 {
+        sv = vneg(sv)
+    }
+    return [sv, from_fixed(cosine - slack, cosine + slack, s_)]
+}
+
+def sin_cos_iv(x) {
+    # |x| < 10^-(P/2 + 1), P = places + 8: x^3/6 is under x 10^-P, so sin x
+    # is x times [1 - 10^-P, 1] and cos x is in [1 - 10^-P, 1] (no 10^-3999
+    # written out to its own scale)
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end > 0 and size(big_end) + x.e < 0 - (p_ // 2 + 1) {
+        let near_one = {kind: "iv", lo: ten(p_) - 1, hi: ten(p_), e: 0 - p_}
+        let cosine = {kind: "iv", lo: ten(p_) - 1, hi: ten(p_), e: 0 - p_}
+        if sign_of(x) != 0 {
+            # x isn't 0: cos x is strictly below 1
+            cosine["hs"] = true
+        }
+        return [with_sign(vmul(x, near_one), sign_of(x)), cosine]
+    }
+    if big_end == 0 {
+        return [vint(0), vint(1)]
+    }
+    let mx = middle(x)
+    let m = mx[0]
+    let pi2 = vmul(vint(2), pi_iv())
+    let pm = middle(pi2)[0]
+    # k = round(m / 2 pi)
+    let k = (2 * m.n * pm.d + m.d * pm.n) // (2 * m.d * pm.n)
+    let t = vsub(iv(m), vmul(vint(k), pi2))
+    let tm = middle(t)
+    let tiny = qmul(tm[0], q(1, 6561))
+    let s_ = places() + 8
+    # a small input keeps its significant digits
+    if tm[0].n != 0 and size(tm[0].d) > size(tm[0].n) {
+        s_ = s_ + size(tm[0].d) - size(tm[0].n)
+    }
+    let pair = sin_cos_small(tiny.n, tiny.d, s_)
+    let sv = widen_both(pair[0], qmul(tm[1], q(1, 6561)))
+    let cv = widen_both(pair[1], qmul(tm[1], q(1, 6561)))
+    for i = 1 to 8 {
+        let s3 = vmul(vmul(sv, sv), sv)
+        let c3 = vmul(vmul(cv, cv), cv)
+        let ns = vsub(vmul(vint(3), sv), vmul(vint(4), s3))
+        let nc = vsub(vmul(vint(4), c3), vmul(vint(3), cv))
+        sv = ns
+        cv = nc
+    }
+    return [widen_both(sv, mx[1]), widen_both(cv, mx[1])]
+}
+
+# atan of an exact y = a / b with 0 <= y <= 1/2, Euler's series.
+def atan_euler(a, b, s_) {
+    let scale = ten(s_)
+    # z = y^2 / (1 + y^2) = a^2 / (a^2 + b^2); term_0 = y / (1 + y^2) = a b / (a^2 + b^2)
+    let zn = a * a
+    let zd = a * a + b * b
+    let t_lo = scale * a * b // zd
+    let t_hi = ceil_div(scale * a * b, zd)
+    let lo = t_lo
+    let hi = t_hi
+    let n1 = 0
+    while t_hi > 1 {
+        n1 = n1 + 1
+        t_lo = t_lo * zn * (2 * n1) // (zd * (2 * n1 + 1))
+        t_hi = ceil_div(t_hi * zn * (2 * n1), zd * (2 * n1 + 1))
+        lo = lo + t_lo
+        hi = hi + t_hi
+    }
+    return [lo, hi + 3]
+}
+
+# f(x) = x (1 + O(x^2)) for a tiny x (asin, atan): x times a factor
+# within 10^-P of 1, on x's side of 0. {} when x isn't that small.
+def tiny_odd(x) {
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end == 0 or size(big_end) + x.e > 0 - (p_ // 2 + 2) {
+        return {}
+    }
+    return with_sign(vmul(x, {kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}), sign_of(x))
+}
+
+def atan_at(a, b) {
+    if size(b) - size(abs(a)) > places() // 2 + 8 {
+        let t0 = tiny_odd(iv(q(a, b)))
+        if "kind" in t0 {
+            return t0
+        }
+    }
+    if a < 0 {
+        return vneg(atan_at(0 - a, b))
+    }
+    if a == 0 {
+        return vint(0)
+    }
+    if a > b {
+        return vsub(vmul(pi_iv(), wrap(pw.fraction(1, 2, places()))), atan_at(b, a))
+    }
+    let s_ = places() + 6
+    if size(b) > size(a) {
+        s_ = s_ + size(b) - size(a)
+    }
+    if 5 * a > 2 * b {
+        # pi/4 + atan((y - 1) / (y + 1))
+        let inner = q(a - b, a + b)
+        let quarter = vmul(pi_iv(), wrap(pw.fraction(1, 4, places())))
+        if inner.n < 0 {
+            let pair = atan_euler(0 - inner.n, inner.d, s_)
+            return vsub(quarter, from_fixed(pair[0], pair[1], s_))
+        }
+        let pair = atan_euler(inner.n, inner.d, s_)
+        return vadd(quarter, from_fixed(pair[0], pair[1], s_))
+    }
+    let pair = atan_euler(a, b, s_)
+    return from_fixed(pair[0], pair[1], s_)
+}
+
+def atan_iv(x) {
+    let t0 = tiny_odd(x)
+    if "kind" in t0 {
+        return t0
+    }
+    let e_ = ends(x)
+    return hull(atan_at(e_[0], e_[2]), atan_at(e_[1], e_[2]))
+}
+
+def sqrt_iv(x) {
+    # known below 0, however little: no real root
+    if sign_of(x) < 0 {
+        fail("sqrt of a negative number")
+    }
+    if x.hi < 0 {
+        fail("sqrt of a negative number")
+    }
+    if x.lo < 0 and sign_of(x) == 0 {
+        # not proved 0 or more: more digits, then an error
+        edge("the sign under sqrt")
+    }
+    let e_ = ends(x)
+    let lo_n = e_[0]
+    if lo_n < 0 {
+        lo_n = 0
+    }
+    let low = {lo: 0, hi: 0, e: 0}
+    if lo_n > 0 {
+        low = pw.root(lo_n, e_[2], 2, places())
+    }
+    let high = pw.root(e_[1], e_[2], 2, places())
+    if not ("lo" in high) or not ("lo" in low) {
+        fail("could not certify a square root")
+    }
+    return hull(wrap(low), wrap(high))
+}
+
+# ================================================================ the expression
+let TRANS = ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "exp", "ln", "log10", "log2", "log"]
+
+def radians(x, angle) {
+    if angle == "deg" {
+        return vdiv(vmul(x, pi_iv()), vint(180))
+    }
+    return x
+}
+def degrees(x, angle) {
+    if angle == "deg" {
+        return vdiv(vmul(x, vint(180)), pi_iv())
+    }
+    return x
+}
+def half_pi() {
+    return vmul(pi_iv(), wrap(pw.fraction(1, 2, places())))
+}
+
+def asin_of(x) {
+    let t0 = tiny_odd(x)
+    if "kind" in t0 {
+        return t0
+    }
+    let rest = vsub(vint(1), vmul(x, x))
+    if vsign(rest) < 0 {
+        fail("asin out of range")
+    }
+    if vsign(rest) == 0 {
+        # 1 or -1 to these digits: which side can't be told
+        edge("asin")
+    }
+    return atan_iv(vdiv(x, sqrt_iv(rest)))
+}
+
+def special(name, a) {
+    # the calculator's exact special values, so both give the same kind
+    if a.n == 0 and (name == "sin" or name == "tan" or name == "asin" or name == "atan" or name == "sinh" or name == "tanh") {
+        return q(0, 1)
+    }
+    if a.n == 0 and (name == "cos" or name == "cosh" or name == "exp") {
+        return q(1, 1)
+    }
+    if a.n == a.d and (name == "ln" or name == "log10" or name == "log2" or name == "acos") {
+        return q(0, 1)
+    }
+    if a.d == 1 and a.n > 0 and name == "log10" {
+        let k = size(a.n) - 1
+        if a.n == ten(k) {
+            return q(k, 1)
+        }
+    }
+    if a.d == 1 and a.n > 0 and name == "log2" {
+        let k = 0
+        let m = a.n
+        while m % 2 == 0 {
+            m = m // 2
+            k = k + 1
+        }
+        if m == 1 {
+            return q(k, 1)
+        }
+    }
+    return {}
+}
+
+def ln_of(v) {
+    if is_q(v) {
+        if v.n <= 0 {
+            fail("ln of zero or a negative number is not a real number")
+        }
+        if v.n == v.d {
+            return vint(0)
+        }
+        if (size(v.n) > 700 or size(v.d) > 700) and size(v.d) - size(abs(v.n - v.d)) <= places() + 9 {
+            # ln(x) = ln(x / 10^k) + k ln 10, with x / 10^k reduced to lowest
+            # terms first (10^-3999 is 1 / 1 times 10^-3999)
+            let k = size(v.n) - size(v.d)
+            let top = v.n
+            let bottom = v.d
+            if k < 0 {
+                top = top * ten(0 - k)
+            } else {
+                bottom = bottom * ten(k)
+            }
+            let g = euclid(top, bottom)
+            top = top // g
+            bottom = bottom // g
+            if size(top) > 700 or size(bottom) > 700 {
+                # no short form (2^4096): the interval holding it, whose ln
+                # holds ln of the exact value
+                return ln_iv(iv(v))
+            }
+            let rest = vint(0)
+            if top != bottom {
+                rest = ln_at(top, bottom)
+            }
+            return vadd(rest, vmul(vint(k), ln_at(10, 1)))
+        }
+        return ln_at(v.n, v.d)
+    }
+    return ln_iv(v)
+}
+
+def euclid(x, y) {
+    let a = abs(x)
+    let b = abs(y)
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    return a
+}
+
+def exp_of(v) {
+    if is_q(v) {
+        if v.n != 0 and size(v.d) - size(abs(v.n)) > places() + 10 {
+            # |x| < 10^-(P+9): e^x is within a unit of 1 at P = places + 8
+            let p_ = places() + 8
+            return with_sign({kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}, 1)
+        }
+        return exp_at(v.n, v.d)
+    }
+    return exp_iv(v)
+}
+
+def small_arg(x) {
+    let e_ = ends(x)
+    return 2 * abs(e_[0]) <= e_[2] and 2 * abs(e_[1]) <= e_[2]
+}
+
+# sinh(a / b), |a / b| <= 1/2, by its series of positive terms, at enough
+# places for a small answer.
+def sinh_at(a, b) {
+    if a == 0 {
+        return vint(0)
+    }
+    let s_ = places() + 6
+    if size(b) > size(a) {
+        s_ = s_ + size(b) - size(a)
+    }
+    let scale = ten(s_)
+    let x = abs(a)
+    let t_lo = scale * x // b
+    let t_hi = ceil_div(scale * x, b)
+    let lo = t_lo
+    let hi = t_hi
+    let k = 0
+    while t_hi > 1 {
+        k = k + 1
+        let div = b * b * (2 * k) * (2 * k + 1)
+        t_lo = t_lo * x * x // div
+        t_hi = ceil_div(t_hi * x * x, div)
+        lo = lo + t_lo
+        hi = hi + t_hi
+    }
+    let out = from_fixed(lo, hi + 2, s_)
+    if a < 0 {
+        return vneg(out)
+    }
+    return out
+}
+
+def sinh_iv(x) {
+    # |x| < 10^-(P/2 + 1): x <= sinh x <= x (1 + 10^-P) for x > 0
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end > 0 and size(big_end) + x.e < 0 - (p_ // 2 + 1) {
+        let near_one = {kind: "iv", lo: ten(p_), hi: ten(p_) + 1, e: 0 - p_}
+        return with_sign(vmul(x, near_one), sign_of(x))
+    }
+    let e_ = ends(x)
+    return hull(sinh_at(e_[0], e_[2]), sinh_at(e_[1], e_[2]))
+}
+
+def call_trans(name, vals, angle) {
+    let a = vals[0]
+    if len(vals) == 1 and is_q(a) {
+        let s = special(name, a)
+        if "kind" in s {
+            return s
+        }
+        if (name == "asin" or name == "acos") and abs(a.n) == a.d {
+            if name == "acos" {
+                return degrees(pi_iv(), angle)
+            }
+            if a.n > 0 {
+                return degrees(half_pi(), angle)
+            }
+            return degrees(vneg(half_pi()), angle)
+        }
+    }
+    let x = iv(a)
+    if name == "sin" or name == "cos" or name == "tan" {
+        let pair = sin_cos_iv(radians(x, angle))
+        if name == "sin" {
+            return pair[0]
+        }
+        if name == "cos" {
+            return pair[1]
+        }
+        if vsign(pair[1]) == 0 {
+            if STATE.final {
+                fail("tan undefined")
+            }
+            undecided("tan pole")
+        }
+        return vdiv(pair[0], pair[1])
+    }
+    if name == "asin" {
+        return degrees(asin_of(x), angle)
+    }
+    if name == "acos" {
+        return degrees(vsub(half_pi(), asin_of(x)), angle)
+    }
+    if name == "atan" {
+        return degrees(atan_iv(x), angle)
+    }
+    if name == "atan2" {
+        let y = x
+        let xx = iv(vals[1])
+        let sx = vsign(xx)
+        let sy = vsign(y)
+        if sx == 0 and sy == 0 {
+            if is_q(a) and is_q(vals[1]) and a.n == 0 and vals[1].n == 0 {
+                fail("atan2(0, 0)")
+            }
+            undecided("atan2")
+        }
+        if sx > 0 {
+            return degrees(atan_iv(vdiv(y, xx)), angle)
+        }
+        if sx < 0 {
+            if y.lo >= 0 {
+                return degrees(vadd(atan_iv(vdiv(y, xx)), pi_iv()), angle)
+            }
+            if sy < 0 {
+                return degrees(vsub(atan_iv(vdiv(y, xx)), pi_iv()), angle)
+            }
+            undecided("atan2 axis")
+        }
+        if sy > 0 {
+            return degrees(vsub(half_pi(), atan_iv(vdiv(xx, y))), angle)
+        }
+        return degrees(vsub(vneg(half_pi()), atan_iv(vdiv(xx, y))), angle)
+    }
+    if name == "exp" {
+        return exp_of(a)
+    }
+    if (name == "sinh" or name == "tanh") and small_arg(x) {
+        let sh = sinh_iv(x)
+        if name == "sinh" {
+            return sh
+        }
+        let cosh_v = vmul(vadd(exp_iv(x), exp_iv(vneg(x))), wrap(pw.fraction(1, 2, places())))
+        return vdiv(sh, cosh_v)
+    }
+    if name == "tanh" {
+        let xe = ends(x)
+        let far = (places() * 11513) // 10000 + 2
+        if xe[0] >= far * xe[2] or xe[1] <= 0 - far * xe[2] {
+            # 1 - |tanh x| < 2 e^(-2|x|): under a unit of the last place of 1
+            let one = ten(places())
+            if xe[0] > 0 {
+                return from_fixed(one - 1, one, places())
+            }
+            return from_fixed(0 - one, 1 - one, places())
+        }
+    }
+    if name == "sinh" or name == "cosh" or name == "tanh" {
+        let up = exp_of(a)
+        let down = exp_iv(vneg(x))
+        if is_q(a) {
+            down = exp_of(q(0 - a.n, a.d))
+        }
+        if name == "sinh" {
+            return vmul(vsub(up, down), wrap(pw.fraction(1, 2, places())))
+        }
+        if name == "cosh" {
+            return vmul(vadd(up, down), wrap(pw.fraction(1, 2, places())))
+        }
+        return vdiv(vsub(up, down), vadd(up, down))
+    }
+    if name == "ln" {
+        return ln_of(a)
+    }
+    if name == "log10" {
+        return vdiv(ln_of(a), ln_at(10, 1))
+    }
+    if name == "log2" {
+        return vdiv(ln_of(a), ln2_iv())
+    }
+    let lb = ln_of(vals[1])
+    if vsign(lb) == 0 {
+        if is_q(vals[1]) {
+            fail("log base 1")
+        }
+        undecided("log base")
+    }
+    return vdiv(ln_of(a), lb)
+}
+
+# floor of an interval: exact when both ends agree; otherwise more digits,
+# 1,280 once, then an error (never a guessed whole number).
+def floor_iv(x, what) {
+    let e_ = ends(x)
+    let top = abs(e_[0])
+    if abs(e_[1]) > top {
+        top = abs(e_[1])
+    }
+    if top > 0 and size(top) - size(e_[2]) >= 650 {
+        fail("floor of a value above 10^650 that isn't exact")
+    }
+    let a = e_[0] // e_[2]
+    let b = e_[1] // e_[2]
+    if hi_open(x) and e_[1] % e_[2] == 0 {
+        # strictly below a whole number: the floor is one less
+        b = e_[1] // e_[2] - 1
+    }
+    if a == b {
+        return q(a, 1)
+    }
+    if b - a >= 2 and STATE.final {
+        fail("floor whose whole part isn't settled")
+    }
+    edge(what)
+    return q(b, 1)
+}
+
+def exact_call(name, vals) {
+    # sci's whole-number and rounding functions on exact values: the
+    # calculator's own definitions (gcd, ncr, ...), since these are exact
+    let svals = []
+    for v in vals {
+        append(svals, sci.exact(v.n, v.d))
+    }
+    let out = {kind: "float"}
+    try {
+        out = sci.call_function(name, svals, {angle: "rad"}, 0)
+    } catch problem {
+        # a root whose float doesn't fit (of 10^-700): not exact, so worked
+        # as a range by the caller
+        if not ((name == "sqrt" or name == "root") and ("float" in str(problem) or "finite" in str(problem))) {
+            throw(str(problem))
+        }
+    }
+    if out.kind == "float" {
+        return {}
+    }
+    return q(out.num, out.den)
+}
+
+def whole_of(v, what) {
+    if is_q(v) {
+        return v
+    }
+    let f = floor_iv(vadd(v, wrap(pw.fraction(1, 2, places()))), what)
+    if vsign(vsub(v, iv(f))) != 0 {
+        fail("needs whole numbers")
+    }
+    # within the digits of a whole number is not proof of one
+    edge(what + "'s whole-number argument")
+    return f
+}
+
+# The k-th root of an exact x below 10^-600: x = y 10^(-k j) with y near 1,
+# so root(x) = root(y) 10^-j, the shift free in an interval's exponent
+# (root(10^-3999, 2) without writing 10^-3999 out to 664 digits). {} when
+# x isn't that small.
+def tiny_root(v, k) {
+    if not is_q(v) or v.n <= 0 or k < 2 or size(v.d) - size(v.n) < 600 {
+        return {}
+    }
+    let j = (size(v.d) - size(v.n)) // k
+    let y = q(v.n * ten(k * j), v.d)
+    let r = {}
+    if k == 2 {
+        r = sqrt_iv(iv(y))
+    } else {
+        r = iv(power_of(y, q(1, k)))
+    }
+    return {kind: "iv", lo: r.lo, hi: r.hi, e: r.e - j}
+}
+
+def call_other(name, vals) {
+    let any_iv = false
+    for v in vals {
+        if not is_q(v) {
+            any_iv = true
+        }
+    }
+    if not any_iv {
+        let out = exact_call(name, vals)
+        if "kind" in out {
+            return out
+        }
+    }
+    if name == "sqrt" or name == "root" {
+        let k = 2
+        if name == "root" {
+            k = vals[1].n
+        }
+        let shifted = tiny_root(vals[0], k)
+        if "kind" in shifted {
+            return shifted
+        }
+    }
+    let a = iv(vals[0])
+    if name == "sqrt" {
+        return sqrt_iv(a)
+    }
+    if name == "root" {
+        return power_of(vals[0], q(1, vals[1].n))
+    }
+    if name == "abs" {
+        # a known side (from the ends or carried): the value or its
+        # negation, marks and all; else [0, the larger end], never below 0
+        if sign_of(a) < 0 {
+            return vneg(a)
+        }
+        if sign_of(a) > 0 {
+            return a
+        }
+        let e_ = ends(a)
+        let top = abs(e_[0])
+        if abs(e_[1]) > top {
+            top = abs(e_[1])
+        }
+        return from_fixed(0, top, size(e_[2]) - 1)
+    }
+    if name == "floor" {
+        return floor_iv(a, "floor")
+    }
+    if name == "ceil" {
+        let f = floor_iv(vneg(a), "ceil")
+        return q(0 - f.n, 1)
+    }
+    if name == "round" {
+        let k = 0
+        if len(vals) == 2 {
+            k = vals[1].n
+        }
+        let f = floor_iv(vadd(vmul(a, vint(ten(k))), wrap(pw.fraction(1, 2, places()))), "round")
+        return q(f.n, ten(k))
+    }
+    if name == "mod" {
+        let b = iv(vals[1])
+        let f = floor_iv(vdiv(a, b), "mod")
+        return vsub(a, vmul(b, iv(f)))
+    }
+    if name == "min" or name == "max" {
+        let best = vals[0]
+        let tied = false
+        for k = 1 to len(vals) - 1 {
+            let v = vals[k]
+            let sg = vsign(vsub(iv(v), iv(best)))
+            if sg == 0 and not (is_q(v) and is_q(best)) {
+                tied = true
+            }
+            if (name == "min" and sg < 0) or (name == "max" and sg > 0) {
+                best = v
+            }
+        }
+        if not tied {
+            return best
+        }
+        # two can't be told apart: the smallest (largest) of the ends, a
+        # proved interval for the min (max) all the same
+        let out = iv(vals[0])
+        for v in vals {
+            let x = ends(out)
+            let y = ends(iv(v))
+            let d = x[2]
+            if y[2] > d {
+                d = y[2]
+            }
+            let xl = x[0] * (d // x[2])
+            let xh = x[1] * (d // x[2])
+            let yl = y[0] * (d // y[2])
+            let yh = y[1] * (d // y[2])
+            let lo = xl
+            let hi = xh
+            if name == "min" {
+                if yl < lo {
+                    lo = yl
+                }
+                if yh < hi {
+                    hi = yh
+                }
+            } else {
+                if yl > lo {
+                    lo = yl
+                }
+                if yh > hi {
+                    hi = yh
+                }
+            }
+            out = from_fixed(lo, hi, size(d) - 1)
+        }
+        return out
+    }
+    let whole = []
+    for v in vals {
+        if is_q(v) {
+            append(whole, v)
+        } else {
+            append(whole, whole_of(v, name))
+        }
+    }
+    return exact_call(name, whole)
+}
+
+# True when x^(n/d) for a whole x >= 1 has under 4,000 digits, NovaLang's
+# integer limit: n log10(x) < 4000 d (10^3999 fits, 10^4000 doesn't).
+def power_fits(x, n, d) {
+    if x <= 1 or n == 0 {
+        return true
+    }
+    let digits = size(x)
+    if (digits - 1) * n >= 4000 * d {
+        return false
+    }
+    if digits * n < 4000 * d {
+        return true
+    }
+    let lead = x
+    let cut = 0
+    if digits > 15 {
+        lead = x // ten(digits - 15) + 1
+        cut = digits - 15
+    }
+    return n * (log10(lead) + cut) < 3999.9 * d
+}
+
+def fits_power(base, ex) {
+    if abs(ex.n) > 4096 * ex.d {
+        return false
+    }
+    return power_fits(abs(base.n), abs(ex.n), ex.d) and power_fits(base.d, abs(ex.n), ex.d)
+}
+
+def top_end(b) {
+    let t = abs(b.lo)
+    if abs(b.hi) > t {
+        t = abs(b.hi)
+    }
+    return {kind: "iv", lo: t, hi: t, e: b.e}
+}
+
+# The calculator's power rules, worked its own way: whole exponents up to
+# 64 by powers.nova, others by exp(y ln |x|); a base that is zero to every
+# digit, to a positive power, is bounded by top^y around 0.
+let RISING = ["exp", "ln", "log10", "log2", "sqrt", "sinh", "tanh", "atan", "asin"]
+
+# The sign of A - B for tree = f(A) - f(B) with f strictly increasing, 0
+# when unsettled; worked without adding to the steps.
+def rising_sign(tree, angle) {
+    let l = tree.left
+    let r = tree.right
+    if l.node != "call" or r.node != "call" or l.name != r.name or not (l.name in RISING) or len(l.args) != 1 or len(r.args) != 1 {
+        return 0
+    }
+    let kept = []
+    for st in STATE.steps {
+        append(kept, st)
+    }
+    let a = eval_node(l.args[0], angle).v
+    let b = eval_node(r.args[0], angle).v
+    STATE["steps"] = kept
+    if is_q(a) and is_q(b) {
+        let d = qadd(a, qneg(b))
+        if d.n > 0 {
+            return 1
+        }
+        if d.n < 0 {
+            return -1
+        }
+        return 0
+    }
+    return vsign(vsub(iv(a), iv(b)))
+}
+
+def power_of(base, ex) {
+    if is_q(base) and is_q(ex) and ex.d == 1 and abs(ex.n) > 4096 and base.n != 0 and power_fits(abs(base.n), abs(ex.n), 1) and power_fits(base.d, abs(ex.n), 1) {
+        # a whole power past 4,096 that still fits 4,000 digits: exact
+        let k = abs(ex.n)
+        let top = pow(abs(base.n), k)
+        let bottom = pow(base.d, k)
+        if base.n < 0 and k % 2 == 1 {
+            top = 0 - top
+        }
+        if ex.n < 0 {
+            if top < 0 {
+                return q(0 - bottom, 0 - top)
+            }
+            return q(bottom, top)
+        }
+        return q(top, bottom)
+    }
+    if is_q(base) and is_q(ex) and fits_power(base, ex) {
+        let s = {kind: "float"}
+        try {
+            s = sci.power(sci.exact(base.n, base.d), sci.exact(ex.n, ex.d))
+        } catch problem {
+            # a root with no exact form whose float doesn't fit: worked below
+            if not ("float" in str(problem) or "finite" in str(problem)) {
+                throw(str(problem))
+            }
+        }
+        if s.kind == "exact" {
+            return q(s.num, s.den)
+        }
+    }
+    if is_q(ex) and ex.n == 1 and ex.d >= 2 {
+        let shifted = tiny_root(base, ex.d)
+        if "kind" in shifted {
+            return shifted
+        }
+    }
+    let whole_power = is_q(ex) and ex.d == 1
+    if whole_power and ex.n == 0 {
+        return q(1, 1)
+    }
+    let b = iv(base)
+    let s = vsign(b)
+    if s == 0 {
+        if is_q(base) and base.n == 0 {
+            if vsign(iv(ex)) > 0 {
+                return q(0, 1)
+            }
+            fail("division by zero")
+        }
+        # known below 0: a real power only for a whole or odd-root exponent
+        let odd_root = is_q(ex) and ex.d % 2 == 1
+        if sign_of(b) < 0 and not whole_power and not odd_root {
+            fail("not a real number")
+        }
+        # a sign not proved: only a whole or odd-root power is real either way
+        if sign_of(b) == 0 and b.lo < 0 and not whole_power and not odd_root {
+            edge("the sign under the power")
+        }
+        if vsign(iv(ex)) <= 0 {
+            if not STATE.final {
+                undecided("negative power near zero")
+            }
+            fail("division by zero")
+        }
+        let t = top_end(b)
+        if t.lo == 0 {
+            return vint(0)
+        }
+        let bound = exp_iv(vmul(iv(ex), ln_iv(t)))
+        let hi_end = ends(bound)
+        if whole_power and ex.n % 2 == 0 {
+            return from_fixed(0, hi_end[1], size(hi_end[2]) - 1)
+        }
+        return from_fixed(0 - hi_end[1], hi_end[1], size(hi_end[2]) - 1)
+    }
+    let magnitude = b
+    if s < 0 {
+        magnitude = vneg(b)
+    }
+    let result = {}
+    if whole_power and abs(ex.n) <= 64 {
+        result = wrap(pw.power(magnitude, abs(ex.n), places()))
+        if ex.n < 0 {
+            result = vdiv(vint(1), result)
+        }
+    } else {
+        if s < 0 and not whole_power {
+            if not (is_q(ex) and ex.d % 2 == 1) {
+                fail("not a real number")
+            }
+        }
+        let lnb = {}
+        if is_q(base) {
+            lnb = ln_at(abs(base.n), base.d)
+            if abs(base.n) == base.d {
+                lnb = vint(0)
+            }
+        } else {
+            lnb = ln_iv(magnitude)
+        }
+        result = exp_iv(vmul(iv(ex), lnb))
+    }
+    if s < 0 and is_q(ex) and ex.n % 2 != 0 {
+        return vneg(result)
+    }
+    return result
+}
+
+# ================================================================ the work
+let SYMBOLS = {"+": "+", "-": "−", "*": "×", "/": "÷", "^": "^"}
+
+def leaf(v) {
+    return {v: v, ref: fmt.exact_text(v.n, v.d), stepped: false}
+}
+def exact_leaf(v, tree) {
+    return {v: v, ref: fmt.operand_text(tree, v.n, v.d), stepped: false}
+}
+def result_of(tree, v, label, children_stepped) {
+    let out = result_node(v, label, children_stepped)
+    if not out.stepped {
+        return exact_leaf(v, tree)
+    }
+    return out
+}
+def result_node(v0, label, children_stepped) {
+    let v = v0
+    if not is_q(v) {
+        let small = abs(v.lo)
+        if abs(v.hi) > small {
+            small = abs(v.hi)
+        }
+        if small > 0 and size(small) + v.e <= -3500 {
+            if sign_of(v0) == 0 {
+                v = {kind: "iv", lo: -1, hi: 1, e: -3600}
+            } else {
+                v = tiny_iv(sign_of(v0))
+            }
+        }
+    }
+    if not is_q(v) {
+        let top = abs(v.lo)
+        if abs(v.hi) > top {
+            top = abs(v.hi)
+        }
+        if top > 0 and size(top) + v.e > 1200 {
+            fail(BEYOND)
+        }
+    }
+    if not is_q(v) or children_stepped {
+        append(STATE.steps, [label, v])
+        return {v: v, ref: "step " + str(len(STATE.steps)), stepped: true}
+    }
+    return leaf(v)
+}
+
+def eval_node(tree, angle) {
+    let kind = tree.node
+    if kind == "num" {
+        return exact_leaf(q(tree.value.num, tree.value.den), tree)
+    }
+    if kind == "name" {
+        if tree.name == "pi" {
+            return result_of(tree, pi_iv(), "π", false)
+        }
+        if tree.name == "e" {
+            return result_of(tree, exp_at(1, 1), "e", false)
+        }
+        fail("unknown name")
+    }
+    if kind == "neg" {
+        let a = eval_node(tree.arg, angle)
+        let v = {}
+        if is_q(a.v) {
+            v = qneg(a.v)
+        } else {
+            v = vneg(a.v)
+        }
+        return result_of(tree, v, "−" + a.ref, a.stepped)
+    }
+    if kind == "fact" {
+        let a = eval_node(tree.arg, angle)
+        let w = whole_of(a.v, "!")
+        let out = sci.eval_ast({node: "fact", arg: {node: "num", value: sci.exact(w.n, w.d)}}, {angle: "rad"})
+        return result_of(tree, q(out.num, out.den), a.ref + "!", a.stepped)
+    }
+    if kind == "call" {
+        let vals = []
+        let refs = []
+        let any_step = false
+        for argument in tree.args {
+            let a = eval_node(argument, angle)
+            append(vals, a.v)
+            append(refs, fmt.bare(a.ref))
+            if a.stepped {
+                any_step = true
+            }
+        }
+        let label = tree.name + "("
+        for i = 0 to len(refs) - 1 {
+            if i > 0 {
+                label = label + ", "
+            }
+            label = label + refs[i]
+        }
+        label = label + ")"
+        let v = {}
+        if tree.name in TRANS {
+            v = call_trans(tree.name, vals, angle)
+        } else {
+            v = call_other(tree.name, vals)
+        }
+        return result_of(tree, v, label, any_step)
+    }
+    let left = eval_node(tree.left, angle)
+    let right = eval_node(tree.right, angle)
+    let label = left.ref + " " + SYMBOLS[tree.op] + " " + right.ref
+    let stepped = left.stepped or right.stepped
+    let a = left.v
+    let b = right.v
+    if tree.op == "^" {
+        return result_of(tree, power_of(a, b), label, stepped)
+    }
+    let v = {}
+    if is_q(a) and is_q(b) {
+        # exact while the fraction fits 4,000 digits, else as intervals
+        let fits = {yes: true}
+        try {
+            if tree.op == "+" {
+                v = qadd(a, b)
+            } else if tree.op == "-" {
+                v = qadd(a, qneg(b))
+            } else if tree.op == "*" {
+                v = qmul(a, b)
+            } else {
+                v = qdiv(a, b)
+            }
+        } catch problem {
+            if not ("too many digits" in str(problem)) {
+                throw(str(problem))
+            }
+            fits["yes"] = false
+        }
+        if fits.yes {
+            return result_of(tree, v, label, stepped)
+        }
+    }
+    if tree.op == "+" {
+        v = vadd(iv(a), iv(b))
+    } else if tree.op == "-" {
+        v = vsub(iv(a), iv(b))
+        if vsign(v) == 0 and sign_of(v) == 0 {
+            # f(A) - f(B), f strictly increasing: the sign of A - B
+            v = with_sign(v, rising_sign(tree, angle))
+        }
+    } else if tree.op == "*" {
+        v = vmul(iv(a), iv(b))
+    } else {
+        if is_q(b) and b.n == 0 {
+            fail("division by zero")
+        }
+        v = vdiv(iv(a), iv(b))
+    }
+    return result_of(tree, v, label, stepped)
+}
+
+# A value for the report: {exact: [n, d]} or {ends: [lo, hi, d]}, and
+# whether its 12 digits are settled (a zero range only at the last level).
+def reported(v) {
+    if is_q(v) {
+        return {value: {exact: [v.n, v.d]}, ok: true}
+    }
+    let e_ = ends(v)
+    let ok = fmt.decided(e_[0], e_[1], e_[2])
+    if not ok and STATE.final and fmt.within_zero_note(e_[0], e_[1], e_[2]) {
+        ok = true
+    }
+    return {value: {ends: e_}, ok: ok}
+}
+
+# {value, steps: [[label, value]], notes}, rising through the levels until
+# the answer and every step are settled.
+# One pass at STATE.digits: {value, steps, notes} when settled, {retry:
+# true} for a whole-number decision that asks for more places, {} else.
+def pass_at(tree, angle) {
+    STATE["notes"] = []
+    for id in STATE.ids {
+        append(STATE.notes, id)
+    }
+    STATE["steps"] = []
+    let out = {}
+    try {
+        out = {n: eval_node(tree, angle)}
+    } catch problem {
+        if "retry:" in str(problem) and not STATE.retry {
+            return {retry: true}
+        }
+        if not ("undecided:" in str(problem)) {
+            throw(problem)
+        }
+        if not STATE.final {
+            return {}
+        }
+        if not STATE.retry {
+            return {retry: true}
+        }
+        throw(problem)
+    }
+    let settled = true
+    let steps = []
+    for st in STATE.steps {
+        let r = reported(st[1])
+        if not r.ok {
+            settled = false
+        }
+        append(steps, [st[0], r.value])
+    }
+    let answer = reported(out.n.v)
+    if settled and answer.ok {
+        return {value: answer.value, steps: steps, notes: STATE.notes}
+    }
+    if STATE.final and not STATE.retry {
+        return {retry: true}
+    }
+    if STATE.final {
+        fail("can't be proved to 12 digits within 1280 places")
+    }
+    return {}
+}
+
+export def evaluate(tree0, angle) {
+    STATE["ids"] = []
+    let tree = identities(tree0, angle, STATE.ids)
+    STATE["cache"] = {}
+    STATE["retry"] = false
+    for i = 0 to len(LEVELS) - 1 {
+        STATE["digits"] = LEVELS[i]
+        STATE["final"] = i == len(LEVELS) - 1
+        let out = pass_at(tree, angle)
+        if "value" in out {
+            return out
+        }
+        if "retry" in out {
+            STATE["digits"] = 1280
+            STATE["retry"] = true
+            let again = {}
+            try {
+                again = pass_at(tree, angle)
+            } catch problem {
+                STATE["retry"] = false
+                if "too many digits" in str(problem) {
+                    fail("can't be decided within the available precision")
+                }
+                if "undecided:" in str(problem) {
+                    fail("can't be decided at 1280 places")
+                }
+                throw(problem)
+            }
+            STATE["retry"] = false
+            if "value" in again {
+                return again
+            }
+            fail("can't be decided at 1280 places")
+        }
+    }
+    fail("could not decide")
+}
+
+# Exact identities, applied before anything is worked, each named in the
+# notes: ln(exp(x)) = ln(e^x) = x, log10(10^x) = x and log2(2^x) = x for
+# every real x, and sin = tan = 0, cos = ±1 at whole multiples of π (180 in
+# degrees). floor(ln(e^3)) is 3 by proof, not by matching 640 places.
+let ID_LN = "used ln(e^x) = x exactly"
+let ID_LOG10 = "used log10(10^x) = x exactly"
+let ID_LOG2 = "used log2(2^x) = x exactly"
+let ID_PI = "used sin = tan = 0 and cos = ±1 at whole multiples of π (180°) exactly"
+
+def identities(tree, angle, used) {
+    let kind = tree.node
+    if kind == "neg" or kind == "fact" {
+        return {node: kind, arg: identities(tree.arg, angle, used)}
+    }
+    if kind == "bin" {
+        return {node: "bin", op: tree.op, left: identities(tree.left, angle, used), right: identities(tree.right, angle, used)}
+    }
+    if kind != "call" {
+        return tree
+    }
+    let inside = []
+    for x in tree.args {
+        append(inside, identities(x, angle, used))
+    }
+    let out = {node: "call", name: tree.name, args: inside}
+    if "at" in tree {
+        out["at"] = tree.at
+    }
+    if len(inside) != 1 {
+        return out
+    }
+    let inner = inside[0]
+    if tree.name == "ln" and inner.node == "call" and inner.name == "exp" and len(inner.args) == 1 {
+        return used_id(used, ID_LN, inner.args[0])
+    }
+    if inner.node == "bin" and inner.op == "^" {
+        let base = inner.left
+        if tree.name == "ln" and base.node == "name" and base.name == "e" {
+            return used_id(used, ID_LN, inner.right)
+        }
+        if base.node == "num" and base.value.den == 1 {
+            if tree.name == "log10" and base.value.num == 10 {
+                return used_id(used, ID_LOG10, inner.right)
+            }
+            if tree.name == "log2" and base.value.num == 2 {
+                return used_id(used, ID_LOG2, inner.right)
+            }
+        }
+    }
+    if tree.name == "sin" or tree.name == "cos" or tree.name == "tan" {
+        let k = half_turns(inner, angle)
+        if "k" in k {
+            let v = 0
+            if tree.name == "cos" {
+                v = 1
+                if k.k % 2 != 0 {
+                    v = -1
+                }
+            }
+            return used_id(used, ID_PI, {node: "num", value: {kind: "exact", num: v, den: 1}})
+        }
+    }
+    return out
+}
+
+def used_id(used, text, tree) {
+    if not (text in used) {
+        append(used, text)
+    }
+    return tree
+}
+
+# {k} when t is written as k π (radians) or 180 k (degrees) with k whole:
+# pi, -pi, 3*pi, pi*3, -2*pi, 180, -360, 2*180.
+def half_turns(t, angle) {
+    if t.node == "neg" {
+        let inner = half_turns(t.arg, angle)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if angle == "rad" and t.node == "name" and t.name == "pi" {
+        return {k: 1}
+    }
+    if angle == "deg" and t.node == "num" and t.value.den == 1 and t.value.num % 180 == 0 {
+        return {k: t.value.num // 180}
+    }
+    if t.node == "bin" and t.op == "*" {
+        let a = whole_literal(t.left)
+        let b = half_turns(t.right, angle)
+        if "k" in a and "k" in b {
+            return {k: a.k * b.k}
+        }
+        let c = half_turns(t.left, angle)
+        let d = whole_literal(t.right)
+        if "k" in c and "k" in d {
+            return {k: c.k * d.k}
+        }
+    }
+    return {}
+}
+
+def whole_literal(t) {
+    if t.node == "neg" {
+        let inner = whole_literal(t.arg)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if t.node == "num" and t.value.den == 1 {
+        return {k: t.value.num}
+    }
+    return {}
+}

@@ -1,0 +1,230 @@
+# src/check/math_check.nova - the Math screen's self-check (2 of 3).
+#
+#   method 1: what the screen shows - the calculator's proved answer
+#             (src/math/proved.nova) and every conversion row;
+#   method 2: math_powers.nova - the expression worked again with decimal
+#             intervals, BBP pi, exp by powers of two, ln by square roots,
+#             sin and cos by triple angles, atan by Euler's series;
+#   method 3: math_series.nova - worked again with fixed-point ranges,
+#             Stormer's pi, exp and ln by series.nova, sin and cos by
+#             halving and double angles, atan by a shifted series.
+# Each of 2 and 3 formats its own answer to 12 significant digits with the
+# screen's notation rules (its own copy of them, below). Conversions are
+# exact rationals: method 2 as (x + offset) x factor / factor - offset,
+# method 3 as x (f / g) + (o f / g - o').
+
+import "./math_format.nova" as fmt
+import "./math_powers.nova" as m2
+import "./math_series.nova" as m3
+import "../math/scientific.nova" as sci
+import "../math/units.nova" as units
+
+let DIGITS = 12
+
+def ten(k) {
+    return pow(10, k)
+}
+def size(n) {
+    if n == 0 {
+        return 1
+    }
+    return len(str(abs(n)))
+}
+def gcd(a, b) {
+    let x = abs(a)
+    let y = abs(b)
+    while y != 0 {
+        let t = x % y
+        x = y
+        y = t
+    }
+    return x
+}
+def half_up(n, d) {
+    return (2 * n + d) // (2 * d)
+}
+def trim_zeros(text) {
+    if not ("." in text) {
+        return text
+    }
+    let out = text
+    while out[len(out) - 1] == "0" {
+        out = out[0:len(out) - 1]
+    }
+    if out[len(out) - 1] == "." {
+        out = out[0:len(out) - 1]
+    }
+    return out
+}
+
+let ZERO_NOTE = "zero to at least 640 decimal places"
+
+# How a method's value shows: "= 3", "≈ 0.69314718056" or "≈ 0 (zero ...)".
+def value_text(value) {
+    if "exact" in value {
+        return "= " + fmt.exact_text(value.exact[0], value.exact[1])
+    }
+    let e = value.ends
+    if fmt.decided(e[0], e[1], e[2]) {
+        return "≈ " + fmt.signed_twelve(e[0], e[2])
+    }
+    return "≈ 0 (" + ZERO_NOTE + ")"
+}
+
+# A method's answer {value, steps, notes} -> what the screen would show.
+def shown_answer(answer) {
+    let lines = []
+    for k = 0 to len(answer.steps) - 1 {
+        if k < 60 {
+            append(lines, str(k + 1) + ". " + answer.steps[k][0] + " " + value_text(answer.steps[k][1]))
+        }
+    }
+    let notes = []
+    for n in answer.notes {
+        append(notes, n)
+    }
+    let v = answer.value
+    let result = ""
+    let fraction = ""
+    let is_range = false
+    if "exact" in v {
+        result = fmt.exact_text(v.exact[0], v.exact[1])
+        if v.exact[1] != 1 {
+            fraction = str(v.exact[0]) + "/" + str(v.exact[1])
+        }
+    } else {
+        is_range = true
+        let e = v.ends
+        if fmt.decided(e[0], e[1], e[2]) {
+            result = fmt.signed_twelve(e[0], e[2])
+        } else {
+            result = "0"
+            append(notes, ZERO_NOTE)
+        }
+    }
+    let proof = ""
+    if is_range or len(answer.steps) > 0 {
+        proof = "Proved: every shown digit is certain."
+    }
+    for n in notes {
+        proof = proof + " Note: " + n + "."
+    }
+    return {result: result, exact: fraction, work: lines, proof: trim(proof)}
+}
+
+# ================================================================ conversions
+def conversion_2(value, source, target) {
+    # (x + o) f / g - o'
+    let n = (value.num * source.offset.den + source.offset.num * value.den) * source.factor.num * target.factor.den
+    let d = value.den * source.offset.den * source.factor.den * target.factor.num
+    let out_n = n * target.offset.den - target.offset.num * d
+    let out_d = d * target.offset.den
+    let g = gcd(out_n, out_d)
+    return [out_n // g, out_d // g]
+}
+
+def conversion_3(value, source, target) {
+    # x (f / g) + (o f / g - o')
+    let ratio_n = source.factor.num * target.factor.den
+    let ratio_d = source.factor.den * target.factor.num
+    let shift_n = source.offset.num * ratio_n * target.offset.den - target.offset.num * source.offset.den * ratio_d
+    let shift_d = source.offset.den * ratio_d * target.offset.den
+    let n = value.num * ratio_n * shift_d + shift_n * value.den * ratio_d
+    let d = value.den * ratio_d * shift_d
+    let g = gcd(n, d)
+    return [n // g, d // g]
+}
+
+def exact_text(n, d) {
+    return fmt.exact_text(n, d)
+}
+
+def conversion_rows(typed, convert_one) {
+    if trim(typed[2]) == "" {
+        return {converted: "—", rows: []}
+    }
+    let table = units.load(typed[5])
+    let parsed = sci.evaluate(typed[2], {})
+    if parsed.value.kind != "exact" {
+        throw("the value must be exact")
+    }
+    let source = units.find(table, trim(typed[3]))
+    let target = units.find(table, trim(typed[4]))
+    if source.category != target.category {
+        throw("different categories")
+    }
+    let main = convert_one(parsed.value, source, target)
+    let rows = []
+    for symbol in units.units_in(table, source.category) {
+        let unit = units.find(table, symbol)
+        let each = convert_one(parsed.value, source, unit)
+        let fraction = ""
+        if each[1] != 1 {
+            fraction = str(each[0]) + "/" + str(each[1])
+        }
+        append(rows, [symbol, unit.name, exact_text(each[0], each[1]), fraction])
+    }
+    return {converted: exact_text(main[0], main[1]) + " " + target.symbol, rows: rows}
+}
+
+# ================================================================ the three methods
+def expression_answer(method, typed) {
+    if trim(typed[0]) == "" {
+        return {result: "—", exact: "", work: [], proof: ""}
+    }
+    try {
+        let tree = sci.parse(sci.tokenize(typed[0]))
+        let answer = {}
+        if method == 2 {
+            answer = m2.evaluate(tree, typed[1])
+        } else {
+            answer = m3.evaluate(tree, typed[1])
+        }
+        return shown_answer(answer)
+    } catch problem {
+        return {result: "error", exact: "", work: [], proof: ""}
+    }
+}
+
+def converted_answer(method, typed) {
+    try {
+        if method == 2 {
+            return conversion_rows(typed, conversion_2)
+        }
+        return conversion_rows(typed, conversion_3)
+    } catch problem {
+        return {converted: "error", rows: []}
+    }
+}
+
+def screen_text(text) {
+    if len(text) >= 6 and text[0:6] == "error:" {
+        return "error"
+    }
+    return text
+}
+
+export def methods(typed, result) {
+    # method 1: everything the screen shows, the work and the proof line too
+    let shown_work = []
+    if result.extra_tables[0].title != "The work, step by step" {
+        shown_work = ["(the work table isn't the screen's)"]
+    }
+    for row in result.extra_tables[0].rows {
+        append(shown_work, row[0])
+    }
+    let work = shown_work
+    let proof = result.proof
+    if screen_text(result.result) == "error" {
+        work = []
+        proof = ""
+    }
+    let first = {result: screen_text(result.result), exact: result.exact, proof: proof, work: work, converted: screen_text(result.converted), rows: result.rows}
+    let out = [first]
+    for method in [2, 3] {
+        let e = expression_answer(method, typed)
+        let c = converted_answer(method, typed)
+        append(out, {result: e.result, exact: e.exact, proof: e.proof, work: e.work, converted: c.converted, rows: c.rows})
+    }
+    return out
+}

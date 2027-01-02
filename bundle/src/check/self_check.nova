@@ -28,6 +28,7 @@
 
 import "./loan_check.nova" as loans
 import "./investment_check.nova" as investments
+import "./math_check.nova" as maths
 import "../app/parse_helpers.nova" as inputs
 import "../core/parse.nova" as parse
 import "../core/rates.nova" as rates
@@ -35,7 +36,7 @@ import "../core/rates.nova" as rates
 let MICRO = rates.MICRO
 let METHOD_NAMES = ["formula", "replay", "backward"]
 
-export let SCREENS = ["mortgage", "auto_loan", "tip", "sales_tax", "percentage", "investments"]
+export let SCREENS = ["mortgage", "auto_loan", "tip", "sales_tax", "percentage", "investments", "math"]
 
 def blank_is_zero(text) {
     if trim(text) == "" {
@@ -711,7 +712,7 @@ def percentage_methods(typed, result) {
 
 # ================================================================ the vote
 
-let FIRST_NUMBER = {mortgage: "payment", auto_loan: "payment", tip: "tip", sales_tax: "tax", percentage: "value", investments: "total_value"}
+let FIRST_NUMBER = {mortgage: "payment", auto_loan: "payment", tip: "tip", sales_tax: "tax", percentage: "value", investments: "total_value", math: "result"}
 
 def methods_for(screen, typed, result) {
     if screen == "mortgage" {
@@ -731,6 +732,9 @@ def methods_for(screen, typed, result) {
     }
     if screen == "investments" {
         return investments.methods(typed, result)
+    }
+    if screen == "math" {
+        return maths.methods(typed, result)
     }
     throw("self_check: no self-check for " + str(screen))
 }
@@ -766,7 +770,12 @@ export def verify(screen, typed, result, faults) {
             for key in keys(m) {
                 shown[key] = m[key]
             }
-            shown[FIRST_NUMBER[screen]] = m[FIRST_NUMBER[screen]] + index
+            let first_value = m[FIRST_NUMBER[screen]]
+            if type(first_value) == "string" {
+                shown[FIRST_NUMBER[screen]] = first_value + str(index)
+            } else {
+                shown[FIRST_NUMBER[screen]] = first_value + index
+            }
         }
         append(methods, shown)
     }
