@@ -178,10 +178,10 @@ def strict(v, lo_in, hi_in) {
 # carried from where it was made (exp(-10^9) is [0, one unit] and above
 # 0). 0 when unknown.
 def known_side(v) {
-    if v.lo > 0 {
+    if v.lo > 0 or (v.lo == 0 and "lo_in" in v and v.lo_in) {
         return 1
     }
-    if v.hi < 0 {
+    if v.hi < 0 or (v.hi == 0 and "hi_in" in v and v.hi_in) {
         return -1
     }
     if "side" in v {
@@ -517,7 +517,9 @@ def sin_cos_fix(v) {
     }
     if top > 0 and digits_of(top) - v.s < 0 - (t // 2 + 1) {
         let near_one = fix(p10(t) - 1, p10(t), t)
-        return [marked(times(v, near_one), known_side(v)), near_one]
+        # x isn't 0: cos x is strictly below 1
+        let cosine = strict(fix(p10(t) - 1, p10(t), t), false, known_side(v) != 0)
+        return [marked(times(v, near_one), known_side(v)), cosine]
     }
     let mw = mid_width(v)
     let m = mw[0]
@@ -642,6 +644,10 @@ def atan_fix(v) {
 }
 
 def sqrt_fix(v) {
+    # known below 0, however little: no real root
+    if known_side(v) < 0 {
+        fail("sqrt of a negative number")
+    }
     if v.lo < 0 {
         if v.hi >= 0 and not S.final {
             undecided("sqrt near zero")
@@ -1219,6 +1225,10 @@ def raise(base, ex) {
                 return rat(0, 1)
             }
             fail("division by zero")
+        }
+        # known below 0: a real power only for a whole or odd-root exponent
+        if known_side(b) < 0 and not whole_power and not (is_rat(ex) and ex.b % 2 == 1) {
+            fail("not a real number")
         }
         if side(as_fix(ex)) <= 0 {
             if not S.final {

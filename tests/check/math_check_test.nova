@@ -1,5 +1,5 @@
 # module: math_check
-# expect: 20
+# expect: 21
 #
 # The Math screen's self-check: the calculator's proved answer against two
 # more proofs with none of its code, each method broken in turn, a shown
@@ -96,5 +96,16 @@ for e in ["ln(2^4096)", "mod(10^645 * pi, 1)"] {
     append(both, c.status + " " + c.answer.result)
 }
 t.check("ln of a long exact number, and digits 640 places can't settle (tried at 1,280): verified", both, ["verified 2839.13085157", "verified 0.178721468441"])
+
+let roots = []
+for e in ["sqrt(-exp(-7000))", "floor(sqrt(-exp(-7000)))", "sqrt(exp(-7000) - exp(-6000))", "sqrt(cos(2^-10000) - 1)", "sqrt(-exp(-7000)) + 5", "root(-exp(-7000), 2)", "root(-exp(-7000), 4)", "(-exp(-7000))^(1/2)", "(-exp(-7000))^(3/2)", "root(-exp(-7000), 3)", "sqrt(0)", "sqrt(sin(pi))", "sqrt(cos(1)^2 + sin(1)^2 - 1)", "floor(cos(exp(-7000)))"] {
+    let c = run(typed(e, "rad", "", "m", "ft"), [])
+    let shown = c.answer.result
+    if "error" in shown or "not a real number" in shown {
+        shown = "no real number"
+    }
+    append(roots, c.status + " " + shown)
+}
+t.check("even roots of a value known below 0 have no real number, in every method (Genesis, round 6)", roots, ["verified no real number", "verified no real number", "verified no real number", "verified no real number", "verified no real number", "verified no real number", "verified no real number", "verified no real number", "verified no real number", "verified 0", "verified 0", "verified 0", "verified 0", "verified 0"])
 
 t.finish()

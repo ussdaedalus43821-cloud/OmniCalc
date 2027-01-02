@@ -607,7 +607,10 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     below its upper end), so ceil(exp(-7000) + 5) = 6 and floor(5 - exp(-7000)) = 4. floor
     uses an open upper end that sits on a whole number. abs keeps a known side (the value or
     its negation, marks and all: ceil(abs(-exp(-7000))) = 1), and with none it is [0, the
-    larger end], never below 0. What no mark settles (exp(-6000) -
+    larger end], never below 0. A known side counts an open end at 0 ([-u, 0) is below 0). sqrt,
+    and any power that isn't whole or an exact p/q with odd q, of a value known below 0 is "not
+    a real number" (sqrt(-exp(-7000))); root(-exp(-7000), 3) stays fine. cos of a nonzero
+    value under 3 is strictly below 1 (cos(2^-10000) - 1 is below 0). What no mark settles (exp(-6000) -
     exp(-7000), both within 10^-places of 0) goes to the proofs below.
   - **Whole numbers are proved or refused** (Sean, 2027-01-02; the same in all three methods):
     1. Exact identities first, on the typed tree, each named in the notes: ln(exp(x)) =

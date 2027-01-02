@@ -185,10 +185,10 @@ def opened(r, ls, hs) {
 # it was made (exp(-10^9) is a range [0, 10^-places] that is above 0).
 # 0 when unknown.
 def known(r) {
-    if r.lo > 0 {
+    if r.lo > 0 or (r.lo == 0 and "ls" in r and r.ls) {
         return 1
     }
-    if r.hi < 0 {
+    if r.hi < 0 or (r.hi == 0 and "hs" in r and r.hs) {
         return -1
     }
     if "sign" in r {
@@ -705,8 +705,9 @@ def sin_small(n_, d_, q) {
 def cos_small(n_, d_, q) {
     let s = ten(q)
     if n_ != 0 and 2 * (size(d_) - size(abs(n_))) > q + 2 {
-        # x^2 < 10^-q: 1 - x^2/2 <= cos x <= 1, within a unit of 1
-        return make(s - 1, s, q)
+        # x^2 < 10^-q: 1 - x^2/2 <= cos x < 1 (x isn't 0), within a unit
+        # of 1 and strictly below it, so cos(2^-10000) - 1 is below 0
+        return opened(make(s - 1, s, q), false, true)
     }
     def divisor(j) {
         return (2 * j + 1) * (2 * j + 2)
@@ -775,7 +776,17 @@ def sin_cos_range(r) {
     let mid_num = r.lo + r.hi
     let mid_den = 2 * ten(r.p)
     let pair = sin_cos_point(mid_num, mid_den)
-    return [widened(pair[0], r.hi - r.lo, mid_den), widened(pair[1], r.hi - r.lo, mid_den)]
+    let cosine = widened(pair[1], r.hi - r.lo, mid_den)
+    # cos is at most 1, and strictly below it for 0 < |x| < 3
+    # (cos(exp(-7000)) - 1 is below 0)
+    let one = ten(cosine.p)
+    if cosine.hi >= one {
+        cosine = make(cosine.lo, one, cosine.p)
+        if known(r) != 0 and abs(r.lo) < 3 * ten(r.p) and abs(r.hi) < 3 * ten(r.p) {
+            cosine = opened(cosine, false, true)
+        }
+    }
+    return [widened(pair[0], r.hi - r.lo, mid_den), cosine]
 }
 
 # sqrt of a range that is not below 0.
@@ -783,6 +794,10 @@ def isqrt(n) {
     return sci.isqrt(n)
 }
 def sqrt_range(r) {
+    # known below 0, however little (sqrt(-exp(-7000))): no real root
+    if known(r) < 0 {
+        fail("sqrt of a negative number is not a real number")
+    }
     if r.lo < 0 {
         if r.hi >= 0 and not CTX.final {
             undecided("sqrt near zero")
@@ -1350,6 +1365,11 @@ def power_range(base, exponent) {
                 return sci.exact(0, 1)
             }
             fail("division by zero")
+        }
+        # known below 0, however little: a real power only for a whole
+        # exponent or an exact p/q with odd q ((-exp(-7000))^(1/2) has none)
+        if known(b) < 0 and not whole_power and not (exponent.kind == "exact" and exponent.den % 2 == 1) {
+            fail("not a real number")
         }
         # a base that is zero to these places, to a positive power, is
         # within top^y of zero: bound it (and say 0 if that is all we know)

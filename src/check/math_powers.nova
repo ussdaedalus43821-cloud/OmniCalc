@@ -143,10 +143,10 @@ def wrap(r) {
 # where it was made (exp(-10^9) is [0, 10^-digits] and above 0). 0 when
 # unknown.
 def sign_of(v) {
-    if v.lo > 0 {
+    if v.lo > 0 or (v.lo == 0 and "ls" in v and v.ls) {
         return 1
     }
-    if v.hi < 0 {
+    if v.hi < 0 or (v.hi == 0 and "hs" in v and v.hs) {
         return -1
     }
     if "sign" in v {
@@ -611,7 +611,12 @@ def sin_cos_iv(x) {
     let p_ = places() + 8
     if big_end > 0 and size(big_end) + x.e < 0 - (p_ // 2 + 1) {
         let near_one = {kind: "iv", lo: ten(p_) - 1, hi: ten(p_), e: 0 - p_}
-        return [with_sign(vmul(x, near_one), sign_of(x)), near_one]
+        let cosine = {kind: "iv", lo: ten(p_) - 1, hi: ten(p_), e: 0 - p_}
+        if sign_of(x) != 0 {
+            # x isn't 0: cos x is strictly below 1
+            cosine["hs"] = true
+        }
+        return [with_sign(vmul(x, near_one), sign_of(x)), cosine]
     }
     if big_end == 0 {
         return [vint(0), vint(1)]
@@ -724,6 +729,10 @@ def atan_iv(x) {
 }
 
 def sqrt_iv(x) {
+    # known below 0, however little: no real root
+    if sign_of(x) < 0 {
+        fail("sqrt of a negative number")
+    }
     if x.lo < 0 {
         if x.hi >= 0 and not STATE.final {
             undecided("sqrt near zero")
@@ -1383,6 +1392,10 @@ def power_of(base, ex) {
                 return q(0, 1)
             }
             fail("division by zero")
+        }
+        # known below 0: a real power only for a whole or odd-root exponent
+        if sign_of(b) < 0 and not whole_power and not (is_q(ex) and ex.d % 2 == 1) {
+            fail("not a real number")
         }
         if vsign(iv(ex)) <= 0 {
             if not STATE.final {
