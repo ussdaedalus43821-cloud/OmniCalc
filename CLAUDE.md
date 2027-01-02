@@ -575,7 +575,79 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     can't give their digits; before, such a portfolio stopped the screen with an XIRR error).
   - XNPV is not shown on any screen; it is used only inside XIRR's root search, whose shown result
     is what the proof covers.
-  - Still to do: the Math screen (sin, ln, sqrt and other irrationals in any expression).
+  - **Math** (PR 24): the screen's calculator is now `src/math/proved.nova`: exact stays exact
+    (scientific.nova), and every irrational value is a range of whole numbers at a scale 10^p,
+    rounded outward with proved series tails, worked at 40, 80, 160, 320 and 640 places until
+    the answer and every step show the same 12 significant digits at both ends. What 640 places
+    can't decide (Sean, 2027-01-01): a value that is zero to every place shows as 0 with the
+    note "zero to at least 640 decimal places" (2 sin(pi/3) - sqrt(3)); a whole number is
+    never guessed (Sean, 2027-01-02, below); anything else is an error, never unproved digits
+    (Genesis, PR 24). Tiny values keep their digits: an exact argument goes
+    straight into its series (sin, tan, atan, asin, sinh, tanh and ln near 1 of 10^-700 show
+    1e-700); only a value below 10^-640 that comes out of cancelling (sin(pi - 10^-700),
+    exp(10^-700) - 1) shows as 0 with the note. Exact powers stay exact while they fit the
+    4,000-digit integers (10^±3999, 100^1500; the display cancels 10s first); a bigger one is
+    worked as a range. sqrt and root of an exact x below 10^-600 take out a power of 10 first.
+    A range above 10^1200 (exp(2763) and up, 10^3000 × pi) is refused the same way by all three
+    methods, and a product or quotient is checked before it is worked, as its digits would run
+    past the integers; tanh past (places ln 10 + ln 2) / 2 is within a unit of ±1. floor, ceil,
+    round and mod of a non-exact value above 10^650 are refused (no method pins its units digit),
+    and so is a whole part two or more apart at 640 places. Whole powers past the engine's 4,096
+    stay exact while they fit (2^-10000); exact arithmetic that would pass 4,000 digits is
+    worked as ranges. A value below 10^-3500 is kept as within 10^-3600 of 0, on its known side,
+    the same way in all three methods; tiny arguments take shortcuts (sin, tan, asin, atan,
+    sinh, tanh, ln(1 + u) within a factor 1 ± 10^-w of x or u; cos, cosh, exp within a unit of 1).
+  - **The 0 note** (all three methods, the same rule): at 640 places, a value whose digits
+    aren't settled and whose ends are both within 10^-640 of 0 shows 0 with "zero to at least
+    640 decimal places". A range that holds 0 but reaches past 10^-640 is not: a root of a
+    value whose size was lost (root(exp(-7000), 15), the size of exp(-7000) is not kept) goes
+    to the 1,280 retry and then an error, never 0 with the note (Genesis, round 8). ln of a
+    value known above 0 but below the places worked is the same kind of edge, not "zero or
+    negative". cos near 1 is kept to the usual places in every method, so
+    1 - cos(10^-650) is such a value everywhere.
+  - **Known signs and open ends**: exp's ranges, and the tiny shortcuts above, are marked on
+    their side of 0; the mark follows negation, products, quotients and sums of the same sign.
+    A sum with a term known above 0 is strictly above the other term's lower end (and below 0,
+    below its upper end), so ceil(exp(-7000) + 5) = 6 and floor(5 - exp(-7000)) = 4. floor
+    uses an open upper end that sits on a whole number. abs keeps a known side (the value or
+    its negation, marks and all: ceil(abs(-exp(-7000))) = 1), and with none it is [0, the
+    larger end], never below 0. A known side counts an open end at 0 ([-u, 0) is below 0). sqrt,
+    and any power that isn't whole or an exact p/q with odd q, of a value known below 0 is "not
+    a real number" (sqrt(-exp(-7000))); root(-exp(-7000), 3) stays fine. Such a root of a value
+    not proved 0 or more (an unknown sign: sqrt(root(-exp(-7000), 3)), sqrt(cos(1)^2 + sin(1)^2
+    - 1)) goes to the 1,280 retry, then "the sign under sqrt can't be decided", never a 0. cos of a nonzero
+    value under 3 is strictly below 1 (cos(2^-10000) - 1 is below 0). What no mark settles (exp(-6000) -
+    exp(-7000), both within 10^-places of 0) goes to the proofs below.
+  - **Whole numbers are proved or refused** (Sean, 2027-01-02; the same in all three methods):
+    1. Exact identities first, on the typed tree, each named in the notes: ln(exp(x)) =
+       ln(e^x) = x, log10(10^x) = x, log2(2^x) = x, and sin = tan = 0, cos = ±1 at k π (180 k
+       in degrees) for a whole literal k. floor(ln(e^3)) = 3 and sin(pi) = 0 exactly.
+    2. f(A) - f(B) for one strictly increasing f (exp, ln, log10, log2, sqrt, sinh, tanh,
+       atan, asin) that no digits settle takes the sign of A - B, worked without adding steps:
+       ceil(exp(-6000) - exp(-7000)) = 1.
+    3. floor, ceil, round, mod, the whole-number argument of !, gcd, lcm, ncr and npr, and
+       asin at ±1 that 640 places can't settle, and digits 640 places can't settle
+       (mod(10^645 pi, 1)): once more at 1,280 places (a digits limit
+       there is "can't be decided within the available precision").
+    4. Still not settled: an error, "... can't be decided at 1280 decimal places". min and max
+       of two values no places tell apart give the range of the smaller (larger) ends, which
+       is proved all the same.
+  - **The work**: every operation on a non-exact value is a step. Operands that are steps are
+    named by number; an exact operand by its value when that shows exactly, else by what was
+    typed ("ln(1 + 1 ÷ 10 ^ 640)", not "ln(1)"). Each step's digits are that value's own proved
+    digits, not arithmetic on the rounded digits of the steps before (those can differ in the
+    last place): "1. ln(2) ≈ 0.69314718056", "2. step 1 × 3 ≈ 2.07944154168", "3. sin(step 2) ≈
+    0.873405081775". Exact steps use "=". The last is the answer. The Proof line, every step and
+    the work table's title are covered by the self-check (methods 2 and 3 write the same lines
+    on their own; `math_format.nova` is their copy of the notation).
+  - Its self-check (`src/check/math_check.nova`): method 1 is what the screen shows (answer,
+    exact fraction, converted value, every conversion row); method 2 (`math_powers.nova`) works
+    the expression again with decimal intervals, BBP pi, exp by powers of two, ln by certified
+    square roots, sin/cos by triple angles, atan by Euler's series; method 3
+    (`math_series.nova`) with fixed-point ranges, Stormer's pi, series.nova's ln/exp, sin/cos by
+    halving and double angles, atan by a shifted series. Conversions: two exact orderings.
+  - A value to convert must be exact (72.5, 3/4, 3*12); sqrt(2) m is refused, as it would need a
+    float.
 
 ## Amortization rules (`src/finance/amortization.nova`)
 - **Magnitudes, not signed cash flows.** Principal, payment, extra and lump sums are positive

@@ -1,0 +1,2258 @@
+# src/math/proved.nova - the Math screen's calculator, with every irrational
+# answer PROVED to its last shown digit (Sean, 2027-01-01: "prove it's inside
+# the rounding", and show OmniCalc's work so a scientist can rely on it).
+#
+# Exact answers stay exact (scientific.nova: 0.1 + 0.2 = 3/10). Anything
+# irrational - sin, cos, tan, their inverses, exp, ln, log, sqrt of a non-
+# square, pi, e, real powers - is a RANGE: whole numbers lo <= hi at a scale
+# 10^p, standing for every real v with lo / 10^p <= v <= hi / 10^p. Each step
+# rounds lo down and hi up, and each series adds a proved bound on its tail,
+# so the true value is always inside. The whole expression is worked at 40
+# places, then 80, 160, 320 and 640, until both ends of the final range show
+# the same 12 significant digits: that text is then proved right.
+#
+# When 640 places can't decide (the answer is exactly 0, like sin(pi), or an
+# exact whole number under floor, or sits exactly on a rounding midpoint),
+# the answer is shown with a note saying what was proved, e.g. "zero to at
+# least 640 decimal places" (Sean, 2027-01-01).
+#
+# The toolkit here (method 1 of the Math self-check) is its own: pi by
+# Machin's formula, e and exp by Taylor series over exp(n + f) = e^n exp(f),
+# ln by Halley's method on exp certified by exp itself, sin and cos by
+# Taylor series after taking out multiples of pi/2, atan by argument halving
+# and its series. src/check/math_check.nova proves the same answers two more
+# ways with none of this code.
+
+import "./scientific.nova" as sci
+
+let LEVELS = [40, 80, 160, 320, 640]
+let DIGITS = 12
+let MAX_EXP = 5000
+# Values above 10^1200 (e^2763 is 9.1e1199) aren't worked as ranges: their
+# digits would run past the 4,000-digit integers at 640 places. All three
+# methods refuse them the same way.
+let BIG_EXP = 2763
+let BIG_WHOLE = "floor, ceil, round and mod of a value above 10^650 that isn't exact can't be proved"
+let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
+let MAX_STEPS = 60
+let CTX = {places: 40, final: false, retry: false, notes: [], steps: [], cache: {}, ids: []}
+
+def fail(message) {
+    throw("math: " + message)
+}
+
+# Precision ran out for a decision: try again with more places.
+def undecided(what) {
+    throw("math: undecided: " + what)
+}
+
+# A decision about a whole number or an end of a domain (floor, ceil,
+# round, mod, a factorial's argument, asin at 1) that the places worked
+# can't settle: more places, then once more at 1,280, then an error. Never
+# a guessed value (Sean, 2027-01-02).
+let RETRY_PLACES = 1280
+let DIGITS_LEFT = "this answer"
+def edge(what) {
+    if not CTX.final {
+        undecided(what)
+    }
+    if not CTX.retry {
+        throw("math: retry: " + what)
+    }
+    fail(what + " can't be decided at " + str(RETRY_PLACES) + " decimal places: the value is within 10^-" + str(RETRY_PLACES) + " of where the answer changes")
+}
+
+def ceil_div(n, d) {
+    return 0 - ((0 - n) // d)
+}
+
+def size(n) {
+    if n == 0 {
+        return 0
+    }
+    return len(str(abs(n)))
+}
+
+def ten(k) {
+    return pow(10, k)
+}
+
+def is_range(v) {
+    return v.kind == "range"
+}
+
+# ================================================================ ranges
+# A value below 10^-3500 on one side of 0, or either: within 10^-3600 of
+# 0 (all three methods keep such values this way, as their digits would
+# need integers past 4,000 digits).
+def tiny_range(sgn) {
+    if sgn > 0 {
+        return signed(make(0, 1, 3600), 1)
+    }
+    if sgn < 0 {
+        return signed(make(-1, 0, 3600), -1)
+    }
+    return make(-1, 1, 3600)
+}
+
+def from_exact(v, p) {
+    if v.num != 0 and size(v.den) - size(abs(v.num)) > 3500 {
+        let sg = 1
+        if v.num < 0 {
+            sg = -1
+        }
+        return tiny_range(sg)
+    }
+    # a small value gets more places, so it keeps its significant digits
+    let q = p
+    let short = size(v.den) - size(v.num)
+    if v.num != 0 and short > 0 {
+        q = p + short + 1
+    }
+    # no more than 3,600 places: below 10^-3600 a value is within a unit
+    # of 0 there (and keeps its sign, below)
+    if q > 3600 and q > p {
+        q = 3600
+        if p > q {
+            q = p
+        }
+    }
+    # cancel the 10s that the denominator ends in against 10^q first
+    # (10^-3999 at 4,056 places needs no 10^4056)
+    let top = q
+    let bottom = v.den
+    while top > 0 and bottom % 10 == 0 {
+        let k = 1
+        while k * 2 <= top and bottom % ten(k * 2) == 0 {
+            k = k * 2
+        }
+        top = top - k
+        bottom = bottom // ten(k)
+    }
+    let sgn = 0
+    if v.num > 0 {
+        sgn = 1
+    } else if v.num < 0 {
+        sgn = -1
+    }
+    return signed({kind: "range", lo: v.num * ten(top) // bottom, hi: ceil_div(v.num * ten(top), bottom), p: q}, sgn)
+}
+
+def as_range(v, p) {
+    if is_range(v) {
+        return v
+    }
+    return from_exact(v, p)
+}
+
+def rescale(r, p) {
+    if p == r.p {
+        return r
+    }
+    if p > r.p {
+        let s = ten(p - r.p)
+        return opened(signed({kind: "range", lo: r.lo * s, hi: r.hi * s, p: p}, known(r)), lo_open(r), hi_open(r))
+    }
+    let s = ten(r.p - p)
+    return opened(signed({kind: "range", lo: r.lo // s, hi: ceil_div(r.hi, s), p: p}, known(r)), lo_open(r), hi_open(r))
+}
+
+# Whether the value is strictly inside an end: exp(-7000) is in (0, 10^-w]
+# and 5 + exp(-7000) in (5, 5 + 10^-w], so its ceil is 6.
+def lo_open(r) {
+    if "ls" in r and r.ls {
+        return true
+    }
+    return known(r) > 0 and r.lo <= 0
+}
+def hi_open(r) {
+    if "hs" in r and r.hs {
+        return true
+    }
+    return known(r) < 0 and r.hi >= 0
+}
+def opened(r, ls, hs) {
+    if ls {
+        r["ls"] = true
+    }
+    if hs {
+        r["hs"] = true
+    }
+    return r
+}
+
+# The sign a range is known to have: from its ends, or carried from where
+# it was made (exp(-10^9) is a range [0, 10^-places] that is above 0).
+# 0 when unknown.
+def known(r) {
+    if r.lo > 0 or (r.lo == 0 and "ls" in r and r.ls) {
+        return 1
+    }
+    if r.hi < 0 or (r.hi == 0 and "hs" in r and r.hs) {
+        return -1
+    }
+    if "sign" in r {
+        return r.sign
+    }
+    return 0
+}
+
+def signed(r, sgn) {
+    if sgn != 0 and r.lo <= 0 and r.hi >= 0 {
+        r["sign"] = sgn
+        # the known side bounds the far end at 0
+        if sgn > 0 {
+            r["lo"] = 0
+        } else {
+            r["hi"] = 0
+        }
+    }
+    return r
+}
+
+def make(lo, hi, p) {
+    return {kind: "range", lo: lo, hi: hi, p: p}
+}
+
+def rsize(r) {
+    let big = abs(r.lo)
+    if abs(r.hi) > big {
+        big = abs(r.hi)
+    }
+    return size(big)
+}
+
+def radd(a, b) {
+    let p = a.p
+    if b.p > p {
+        p = b.p
+    }
+    # a huge value next to a tiny one worked to many more places: the sum
+    # at the coarser of the two scales (rounded outward, so still a proof)
+    if rsize(a) + p - a.p > 3000 or rsize(b) + p - b.p > 3000 {
+        p = a.p
+        if b.p < p {
+            p = b.p
+        }
+    }
+    let x = rescale(a, p)
+    let y = rescale(b, p)
+    let same = 0
+    if known(a) == known(b) {
+        same = known(a)
+    }
+    return opened(signed(make(x.lo + y.lo, x.hi + y.hi, p), same), lo_open(x) or lo_open(y), hi_open(x) or hi_open(y))
+}
+
+def rneg(a) {
+    return opened(signed(make(0 - a.hi, 0 - a.lo, a.p), 0 - known(a)), hi_open(a), lo_open(a))
+}
+
+def rsub(a, b) {
+    return radd(a, rneg(b))
+}
+
+def extremes(products) {
+    let lo = products[0]
+    let hi = products[0]
+    for x in products {
+        if x < lo {
+            lo = x
+        }
+        if x > hi {
+            hi = x
+        }
+    }
+    return [lo, hi]
+}
+
+# Digits above the decimal point (negative for a small value).
+def rmag(r) {
+    return rsize(r) - r.p
+}
+
+def rmul(a, b) {
+    let p = a.p
+    if b.p > p {
+        p = b.p
+    }
+    let e = extremes([a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi])
+    # the products are at scale a.p + b.p
+    let s = ten(a.p + b.p - p)
+    return carry_open(signed(make(e[0] // s, ceil_div(e[1], s), p), known(a) * known(b)), a, b)
+}
+
+# Open ends through a product or quotient with a nonzero point (one whose
+# ends meet): kept for a point above 0, swapped for one below.
+def carry_open(out, a, b) {
+    for pair in [[a, b], [b, a]] {
+        let point = pair[0]
+        let other = pair[1]
+        if point.lo == point.hi and point.lo != 0 and not lo_open(point) and not hi_open(point) {
+            if point.lo > 0 {
+                return opened(out, lo_open(other), hi_open(other))
+            }
+            return opened(out, hi_open(other), lo_open(other))
+        }
+    }
+    return out
+}
+
+# 1 when wholly above 0, -1 when wholly below, 0 when it holds 0.
+def rsign(r) {
+    if r.lo > 0 {
+        return 1
+    }
+    if r.hi < 0 {
+        return -1
+    }
+    return 0
+}
+
+def rdiv(a, b) {
+    if rsign(b) == 0 {
+        if CTX.final {
+            fail("division by zero (the divisor is zero to at least " + str(CTX.places) + " decimal places)")
+        }
+        undecided("a divisor near zero")
+    }
+    let big = abs(b.lo)
+    if abs(b.hi) > big {
+        big = abs(b.hi)
+    }
+    let extra = size(big) - b.p
+    if extra < 0 {
+        extra = 0
+    }
+    let p = a.p
+    if b.p > p {
+        p = b.p
+    }
+    p = p + extra
+    # (x / 10^a.p) / (y / 10^b.p) at scale p: x 10^(p + b.p - a.p) / y
+    let s = ten(p + b.p - a.p)
+    let lows = []
+    let highs = []
+    for x in [a.lo, a.hi] {
+        for y in [b.lo, b.hi] {
+            append(lows, x * s // y)
+            append(highs, ceil_div(x * s, y))
+        }
+    }
+    let out = signed(make(extremes(lows)[0], extremes(highs)[1], p), known(a) * known(b))
+    # dividing by a nonzero point keeps (or swaps) the other's open ends
+    if b.lo == b.hi and not lo_open(b) and not hi_open(b) {
+        if b.lo > 0 {
+            return opened(out, lo_open(a), hi_open(a))
+        }
+        return opened(out, hi_open(a), lo_open(a))
+    }
+    return out
+}
+
+def rscale_int(r, k) {
+    if k >= 0 {
+        return make(r.lo * k, r.hi * k, r.p)
+    }
+    return make(r.hi * k, r.lo * k, r.p)
+}
+
+def working() {
+    return CTX.places + 16
+}
+
+# ================================================================ series
+# sum over j >= 0 of (-1)^j x^(2j + odd) / d_j for an exact rational x =
+# n_ / d_ with 0 <= x <= 1, at scale 10^q: the terms shrink and alternate,
+# so the tail is below the first term left out. `next_divisor(j)` is the
+# factor the j-th term is divided by to get the (j+1)-th (times x^2).
+def alternating(n_, d_, first_lo, first_hi, next_divisor, q) {
+    let term_lo = first_lo
+    let term_hi = first_hi
+    let sum_lo = first_lo
+    let sum_hi = first_hi
+    let x2n = n_ * n_
+    let x2d = d_ * d_
+    let j = 0
+    let sign = 1
+    while term_hi > 1 {
+        let d = x2d * next_divisor(j)
+        term_lo = term_lo * x2n // d
+        term_hi = ceil_div(term_hi * x2n, d)
+        sign = 0 - sign
+        if sign > 0 {
+            sum_lo = sum_lo + term_lo
+            sum_hi = sum_hi + term_hi
+        } else {
+            sum_lo = sum_lo - term_hi
+            sum_hi = sum_hi - term_lo
+        }
+        j = j + 1
+    }
+    return make(sum_lo - 2, sum_hi + 2, q)
+}
+
+# atan(n_ / d_) for an exact 0 <= n_ / d_ <= 1/4, by its series.
+def atan_small(n_, d_, q) {
+    let s = ten(q)
+    # term j is x^(2j+1) / (2j+1): track x^(2j+1) and divide when summing
+    let power_lo = s * n_ // d_
+    let power_hi = ceil_div(s * n_, d_)
+    let sum_lo = power_lo
+    let sum_hi = power_hi
+    let x2n = n_ * n_
+    let x2d = d_ * d_
+    let j = 0
+    while power_hi > 1 {
+        j = j + 1
+        power_lo = power_lo * x2n // x2d
+        power_hi = ceil_div(power_hi * x2n, x2d)
+        if j % 2 == 1 {
+            sum_lo = sum_lo - ceil_div(power_hi, 2 * j + 1)
+            sum_hi = sum_hi - power_lo // (2 * j + 1)
+        } else {
+            sum_lo = sum_lo + power_lo // (2 * j + 1)
+            sum_hi = sum_hi + ceil_div(power_hi, 2 * j + 1)
+        }
+    }
+    return make(sum_lo - 2, sum_hi + 2, q)
+}
+
+def cached(key, q, build) {
+    let name = key + ":" + str(q)
+    if name in CTX.cache {
+        return CTX.cache[name]
+    }
+    let value = build(q)
+    CTX.cache[name] = value
+    return value
+}
+
+# pi = 16 atan(1/5) - 4 atan(1/239) (Machin, 1706).
+def pi_range(q) {
+    def build(qq) {
+        let a = atan_small(1, 5, qq + 3)
+        let b = atan_small(1, 239, qq + 3)
+        return rescale(rsub(rscale_int(a, 16), rscale_int(b, 4)), qq)
+    }
+    return cached("pi", q, build)
+}
+
+# e = sum 1/j!, positive terms; the tail after a term t is below t.
+def e_range(q) {
+    def build(qq) {
+        let s = ten(qq + 3)
+        let term = s
+        let sum_lo = s
+        let j = 0
+        while term > 0 {
+            j = j + 1
+            term = term // j
+            sum_lo = sum_lo + term
+        }
+        return rescale(make(sum_lo, sum_lo + j + 2, qq + 3), qq)
+    }
+    return cached("e", q, build)
+}
+
+# exp(f) for an exact 0 <= f = n_ / d_ < 1, Taylor; tail < 2 x last term.
+def exp_fraction(n_, d_, q) {
+    let s = ten(q)
+    let term_lo = s
+    let term_hi = s
+    let sum_lo = s
+    let sum_hi = s
+    let j = 0
+    while term_hi > 1 {
+        j = j + 1
+        term_lo = term_lo * n_ // (d_ * j)
+        term_hi = ceil_div(term_hi * n_, d_ * j)
+        sum_lo = sum_lo + term_lo
+        sum_hi = sum_hi + term_hi
+    }
+    return make(sum_lo, sum_hi + 2, q)
+}
+
+# A positive range to a whole power n >= 0.
+def rpower(r, n) {
+    if n == 0 {
+        return make(ten(r.p), ten(r.p), r.p)
+    }
+    # no 1 written out at the base's scale to start (a tiny base at 3,668
+    # places times 10^3668 would pass 4,000 digits)
+    let result = {none: true}
+    let base = r
+    let k = n
+    while k > 0 {
+        if k % 2 == 1 {
+            if "none" in result {
+                result = base
+            } else {
+                result = rmul(result, base)
+            }
+        }
+        k = k // 2
+        if k > 0 {
+            base = rmul(base, base)
+        }
+    }
+    return result
+}
+
+# exp(x) for an exact rational x = n_ / d_, to about P significant digits.
+def exp_point(n_, d_) {
+    return exp_point_at(n_, d_, 0)
+}
+
+# ... with `extra` more places than usual (ln near 1 needs them).
+def exp_point_at(n_, d_, extra) {
+    if n_ != 0 and size(d_) - size(abs(n_)) > working() + extra + 10 {
+        # |x| < 10^-(w + 9): e^x is within a unit of 1 at w + 4 places
+        let w = working() + extra + 4
+        return signed(make(ten(w) - 1, ten(w) + 1, w), 1)
+    }
+    let whole = n_ // d_
+    if whole < 0 - MAX_EXP {
+        # below e^-5000 (about 10^-2171): proved to lie between 0 and
+        # 10^-places, which is all any shown digit needs, and above 0
+        return signed(make(0, 1, working()), 1)
+    }
+    if whole >= BIG_EXP {
+        fail(BEYOND)
+    }
+    let frac_num = n_ - whole * d_
+    let magnitude = (abs(whole) * 4343) // 10000 + 2
+    # e^|whole| and e^frac to relative error 10^-base (every factor of the
+    # power is at least 1, so relative error stays put); e^whole below 1 is
+    # then the quotient, whose scale rdiv widens by the quotient's magnitude
+    let base = working() + extra + size(abs(whole)) + 2
+    let part = exp_fraction(frac_num, d_, base)
+    let e_power = rpower(e_range(base + size(abs(whole)) + 2), abs(whole))
+    if whole >= 0 {
+        return rescale(rmul(rescale(part, e_power.p), e_power), base)
+    }
+    return rescale(rdiv(rescale(part, e_power.p), e_power), base + magnitude)
+}
+
+def exp_range(r) {
+    let low = exp_point(r.lo, ten(r.p))
+    let high = exp_point(r.hi, ten(r.p))
+    let p = low.p
+    if high.p > p {
+        p = high.p
+    }
+    return signed(make(rescale(low, p).lo, rescale(high, p).hi, p), 1)
+}
+
+# x <= y for an exact x = a / b against a range's upper end, etc.
+def below(r, a, b) {
+    return r.hi * b <= a * ten(r.p)
+}
+def above(r, a, b) {
+    return r.lo * b >= a * ten(r.p)
+}
+
+# ln(a / b) for a whole a, b > 0 with a != b: Halley's method on exp, then
+# certified by exp itself: exp(lo) <= a / b <= exp(hi).
+def common(x, y) {
+    let a = abs(x)
+    let b = abs(y)
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    return a
+}
+
+def ln_point(a, b) {
+    # ln(a / b) = ln(a / (b 10^k)) + k ln 10, with the first near 1 to 10:
+    # ln of 10^-1000 needs no 1000-digit exp
+    let k10 = size(a) - size(b)
+    if k10 >= 2 or k10 <= -2 {
+        let top = a
+        let bottom = b
+        if k10 > 0 {
+            bottom = b * ten(k10)
+        } else {
+            top = a * ten(0 - k10)
+        }
+        # in lowest terms (3 / 10^3999 times 10^3999 is 3, not a
+        # 4,000-digit fraction)
+        let g = common(top, bottom)
+        let inner = ln_point_near(top // g, bottom // g)
+        let ln10 = ln_point_near(10, 1)
+        return radd(inner, rscale_int(ln10, k10))
+    }
+    return ln_point_near(a, b)
+}
+
+def ln_point_near(a, b) {
+    if a == b {
+        return make(0, 0, working())
+    }
+    let w = working() + 4
+    if size(b) - size(abs(a - b)) > w + 1 {
+        # a / b = 1 + u with |u| < 10^-w: ln(1 + u) is u times a factor
+        # within 10^-w of 1, on u's side of 0 (ln(1 + 2^-10000) > 0)
+        let u = from_exact(sci.exact(a - b, b), w)
+        let sg = 1
+        if a < b {
+            sg = -1
+        }
+        return signed(rmul(u, make(ten(w) - 1, ten(w) + 1, w)), sg)
+    }
+    let da = size(a)
+    let db = size(b)
+    let guess = ln(a / ten(da - 1)) - ln(b / ten(db - 1)) + (da - db) * ln(10)
+    let q = working()
+    let near = abs(a - b)
+    if 100 * near < b {
+        # near 1, ln is small: keep as many significant digits as elsewhere
+        q = q + size(b) - size(near) + 2
+    }
+    if guess > 1 or guess < -1 {
+        q = q + size(floor(abs(guess)))
+    }
+    let y = floor(guess * 10000000000000000)
+    let y_scale = 16
+    let good = 14
+    while good < q + 4 {
+        let target = good * 3
+        if target > q + 8 {
+            target = q + 8
+        }
+        y = y * ten(target - y_scale)
+        y_scale = target
+        let grown = exp_point_at(y, ten(y_scale), q + 8 - working())
+        let mid = (grown.lo + grown.hi) // 2
+        let scale = ten(grown.p)
+        # y + 2 (x - E) / (x + E), x = a / b, E = mid / scale
+        let top = 2 * (a * scale - mid * b)
+        let bottom = a * scale + mid * b
+        y = y + top * ten(y_scale) // bottom
+        good = target
+    }
+    y = y * ten(q + 8 - y_scale) // 1
+    y_scale = q + 8
+    let gap = 100
+    for attempt = 1 to 4 {
+        let lo = y - gap
+        let hi = y + gap
+        if below(exp_point_at(lo, ten(y_scale), q + 8 - working()), a, b) and above(exp_point_at(hi, ten(y_scale), q + 8 - working()), a, b) {
+            return rescale(make(lo, hi, y_scale), q)
+        }
+        gap = gap * 1000
+    }
+    fail("could not certify ln")
+}
+
+def ln_range(r) {
+    if r.lo <= 0 {
+        if r.hi > 0 and not CTX.final {
+            undecided("ln near zero")
+        }
+        if known(r) > 0 {
+            # above 0 but too small for the places worked (ln(exp(-1600)^2))
+            edge("ln of a value this close to 0")
+        }
+        fail("ln of zero or a negative number is not a real number")
+    }
+    let s = ten(r.p)
+    let low = {}
+    let high = {}
+    if r.lo == s {
+        low = make(0, 0, working())
+    } else {
+        low = ln_point(r.lo, s)
+    }
+    if r.hi == s {
+        high = make(0, 0, working())
+    } else {
+        high = ln_point(r.hi, s)
+    }
+    let p = low.p
+    if high.p > p {
+        p = high.p
+    }
+    return make(rescale(low, p).lo, rescale(high, p).hi, p)
+}
+
+# sin t and cos t for an exact |t| <= 1 = n_ / d_, Taylor (alternating).
+def sin_small(n_, d_, q) {
+    let s = ten(q)
+    if n_ != 0 and 2 * (size(d_) - size(abs(n_))) > q + 2 {
+        # x^2 < 10^-q: x - x^3/6 <= sin x <= x sits within a unit of x,
+        # on x's side of 0 (no d^2 of 8,000 digits)
+        let t = abs(n_)
+        let lo = s * t // d_ - 1
+        if lo < 0 {
+            lo = 0
+        }
+        let out = signed(make(lo, ceil_div(s * t, d_), q), 1)
+        if n_ < 0 {
+            return rneg(out)
+        }
+        return out
+    }
+    def divisor(j) {
+        return (2 * j + 2) * (2 * j + 3)
+    }
+    let t = abs(n_)
+    let out = alternating(t, d_, s * t // d_, ceil_div(s * t, d_), divisor, q)
+    if n_ < 0 {
+        return rneg(out)
+    }
+    return out
+}
+
+def cos_small(n_, d_, q) {
+    let s = ten(q)
+    if n_ != 0 and 2 * (size(d_) - size(abs(n_))) > q + 2 {
+        # x^2 < 10^-q: 1 - x^2/2 <= cos x < 1 (x isn't 0), within a unit
+        # of 1 and strictly below it, so cos(2^-10000) - 1 is below 0
+        return opened(make(s - 1, s, q), false, true)
+    }
+    def divisor(j) {
+        return (2 * j + 1) * (2 * j + 2)
+    }
+    return alternating(abs(n_), d_, s, s, divisor, q)
+}
+
+# A range widened by a rational w = wn / wd on each side (a function whose
+# slope is at most 1 moves by at most w when its input does).
+def widened(r, wn, wd) {
+    let d = ceil_div(wn * ten(r.p), wd)
+    return make(r.lo - d, r.hi + d, r.p)
+}
+
+# [sin, cos] of the exact point n_ / d_.
+def sin_cos_point(n_, d_) {
+    let magnitude = size(abs(n_)) - size(d_)
+    let q = working() + 4
+    if magnitude < 0 {
+        q = q - magnitude
+    }
+    if q > 3600 {
+        q = 3600
+    }
+    let k = 0
+    if magnitude >= 0 {
+        # the nearest multiple of pi/2 (any k near it works: it only keeps t small)
+        let half_pi = rdiv(pi_range(q + magnitude + 4), from_exact({num: 2, den: 1}, q + magnitude + 4))
+        let hp = (half_pi.lo + half_pi.hi) // 2
+        let scale = ten(half_pi.p)
+        k = (2 * n_ * scale + d_ * hp) // (2 * d_ * hp)
+    }
+    if k == 0 {
+        # |x| under pi/4: the series straight from the exact x (a tiny x's
+        # 10^-700 stays a small fraction, not 1,400-digit products)
+        # cos near 1 needs only the usual places (extra ones would let
+        # 1 - cos(10^-650) show digits the checks can't match)
+        return [sin_small(n_, d_, q), cos_small(n_, d_, working() + 4)]
+    }
+    # t = x - k pi / 2, a range; evaluate at its middle, widen by its width
+    let pi_q = pi_range(q + size(abs(k)) + 2)
+    let x_range = from_exact({num: n_, den: d_}, pi_q.p)
+    let t = rsub(x_range, rdiv(rscale_int(pi_q, k), from_exact({num: 2, den: 1}, pi_q.p)))
+    let mid_num = t.lo + t.hi
+    let mid_den = 2 * ten(t.p)
+    let half_width_num = t.hi - t.lo
+    let sine = widened(sin_small(mid_num, mid_den, q), half_width_num, mid_den)
+    let cosine = widened(cos_small(mid_num, mid_den, q), half_width_num, mid_den)
+    let turn = k % 4
+    if turn < 0 {
+        turn = turn + 4
+    }
+    if turn == 0 {
+        return [sine, cosine]
+    }
+    if turn == 1 {
+        return [cosine, rneg(sine)]
+    }
+    if turn == 2 {
+        return [rneg(sine), rneg(cosine)]
+    }
+    return [rneg(cosine), sine]
+}
+
+def sin_cos_range(r) {
+    let mid_num = r.lo + r.hi
+    let mid_den = 2 * ten(r.p)
+    let pair = sin_cos_point(mid_num, mid_den)
+    let cosine = widened(pair[1], r.hi - r.lo, mid_den)
+    # cos is at most 1, and strictly below it for 0 < |x| < 3
+    # (cos(exp(-7000)) - 1 is below 0)
+    let one = ten(cosine.p)
+    if cosine.hi >= one {
+        cosine = make(cosine.lo, one, cosine.p)
+        if known(r) != 0 and abs(r.lo) < 3 * ten(r.p) and abs(r.hi) < 3 * ten(r.p) {
+            cosine = opened(cosine, false, true)
+        }
+    }
+    return [widened(pair[0], r.hi - r.lo, mid_den), cosine]
+}
+
+# sqrt of a range that is not below 0.
+def isqrt(n) {
+    return sci.isqrt(n)
+}
+def sqrt_range(r) {
+    # known below 0, however little (sqrt(-exp(-7000))): no real root
+    if known(r) < 0 {
+        fail("sqrt of a negative number is not a real number")
+    }
+    if r.hi < 0 {
+        fail("sqrt of a negative number is not a real number")
+    }
+    if r.lo < 0 and known(r) == 0 {
+        # not proved 0 or more: more places, then an error, never a 0 for
+        # what may have no real root (sqrt(root(-exp(-7000), 3)))
+        edge("the sign under sqrt")
+    }
+    let lo = r.lo
+    if lo < 0 {
+        lo = 0
+    }
+    # double the places first so the root keeps them all
+    let p = r.p
+    let low = isqrt(lo * ten(p))
+    let high = isqrt(r.hi * ten(p))
+    if high * high < r.hi * ten(p) {
+        high = high + 1
+    }
+    return make(low, high, p)
+}
+
+# atan of an exact x = n_ / d_.
+# f(x) = x (1 + O(x^2)) for a tiny x (asin, atan): |x| < 10^-(w/2 + 2)
+# makes x^2 under 10^-w, so f(x) is x times a factor within 10^-w of 1,
+# on x's side of 0. {} when x isn't that small.
+def tiny_odd(r) {
+    let w = working() + 4
+    if (r.lo == 0 and r.hi == 0) or rsize(r) - r.p > 0 - (w // 2 + 2) {
+        return {}
+    }
+    return signed(rmul(r, make(ten(w) - 1, ten(w) + 1, w)), known(r))
+}
+
+def atan_point(n_, d_) {
+    let t0 = tiny_odd(from_exact(sci.exact(n_, d_), working()))
+    if "kind" in t0 {
+        return t0
+    }
+    let q = working() + 4
+    let magnitude = size(abs(n_)) - size(d_)
+    if magnitude < 0 {
+        q = q - magnitude
+    }
+    if n_ < 0 {
+        return rneg(atan_point(0 - n_, d_))
+    }
+    if n_ == 0 {
+        return make(0, 0, q)
+    }
+    if n_ > d_ {
+        # pi/2 - atan(1/x)
+        let half = rdiv(pi_range(q), from_exact({num: 2, den: 1}, q))
+        return rsub(rescale(half, q), atan_point(d_, n_))
+    }
+    if 4 * n_ <= d_ {
+        return atan_small(n_, d_, q)
+    }
+    # atan x = 2 atan(x / (1 + sqrt(1 + x^2)))
+    let x = from_exact({num: n_, den: d_}, q + 4)
+    let one = from_exact({num: 1, den: 1}, q + 4)
+    let inner = rdiv(x, radd(one, sqrt_range(radd(one, rmul(x, x)))))
+    let mid_num = inner.lo + inner.hi
+    let mid_den = 2 * ten(inner.p)
+    let half_angle = widened(atan_point(mid_num, mid_den), inner.hi - inner.lo, mid_den)
+    return rscale_int(half_angle, 2)
+}
+
+def atan_range(r) {
+    let t0 = tiny_odd(r)
+    if "kind" in t0 {
+        return t0
+    }
+    let low = atan_point(r.lo, ten(r.p))
+    let high = atan_point(r.hi, ten(r.p))
+    let p = low.p
+    if high.p > p {
+        p = high.p
+    }
+    return make(rescale(low, p).lo, rescale(high, p).hi, p)
+}
+
+# ================================================================ the functions
+let TRANSCENDENTAL = ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "exp", "ln", "log10", "log2", "log"]
+
+def one_range(p) {
+    return make(ten(p), ten(p), p)
+}
+
+def to_radians(r, options) {
+    if options.angle == "deg" {
+        # pi to enough places for a big angle (and never fewer than usual)
+        let more = size(r.hi) - r.p
+        if more < 0 {
+            more = 0
+        }
+        return rdiv(rmul(r, pi_range(working() + more + 4)), from_exact({num: 180, den: 1}, working()))
+    }
+    return r
+}
+
+def from_radians(r, options) {
+    if options.angle == "deg" {
+        return rdiv(rmul(r, from_exact({num: 180, den: 1}, working())), pi_range(working() + 4))
+    }
+    return r
+}
+
+def asin_range(x) {
+    let t0 = tiny_odd(x)
+    if "kind" in t0 {
+        return t0
+    }
+    let one = one_range(working() + 4)
+    let rest = rsub(one, rmul(x, x))
+    if rsign(rest) < 0 {
+        fail("asin and acos need a number from -1 to 1")
+    }
+    if rsign(rest) == 0 {
+        if rsign(x) == 0 {
+            undecided("asin")
+        }
+        # x is 1 or -1 to these places: which side of it can't be told
+        edge("asin")
+    }
+    return atan_range(rdiv(x, sqrt_range(rest)))
+}
+
+def note(text) {
+    if not (text in CTX.notes) {
+        append(CTX.notes, text)
+    }
+}
+
+def exact_zero(v) {
+    return v.kind == "exact" and v.num == 0
+}
+
+# ln, exp and sin/cos of an exact value work on it directly (a tiny or huge
+# exact value would lose digits as a range of fixed places).
+def ln_of(v) {
+    if v.kind == "exact" {
+        if v.num <= 0 {
+            fail("ln of zero or a negative number is not a real number")
+        }
+        return ln_point(v.num, v.den)
+    }
+    return ln_range(v)
+}
+
+def exp_of(v) {
+    if v.kind == "exact" {
+        return exp_point(v.num, v.den)
+    }
+    return exp_range(v)
+}
+
+def sin_cos_of(v, options) {
+    if v.kind == "exact" and options.angle == "rad" {
+        return sin_cos_point(v.num, v.den)
+    }
+    return sin_cos_range(to_radians(as_range(v, working()), options))
+}
+
+# |x| <= 1/2 for the whole range.
+def small_argument(r) {
+    return 2 * abs(r.lo) <= ten(r.p) and 2 * abs(r.hi) <= ten(r.p)
+}
+
+# sinh(n / d) for |n / d| <= 1/2 by its series (positive terms; the tail
+# after a term t is below t / 10), to relative precision.
+def sinh_point(n_, d_) {
+    if n_ == 0 {
+        return make(0, 0, working())
+    }
+    let q = working() + 4
+    let short = size(d_) - size(abs(n_))
+    if short > 0 {
+        q = q + short
+    }
+    if q > 3600 {
+        q = 3600
+    }
+    if 2 * short > q + 2 {
+        # x^2 < 10^-q: x <= sinh x <= x (1 + x^2), within a unit of x
+        let t = abs(n_)
+        let out = signed(make(ten(q) * t // d_, ceil_div(ten(q) * t, d_) + 1, q), 1)
+        if n_ < 0 {
+            return rneg(out)
+        }
+        return out
+    }
+    let s = ten(q)
+    let x = abs(n_)
+    let t_lo = s * x // d_
+    let t_hi = ceil_div(s * x, d_)
+    let lo = t_lo
+    let hi = t_hi
+    let k = 0
+    while t_hi > 1 {
+        k = k + 1
+        let div = d_ * d_ * (2 * k) * (2 * k + 1)
+        t_lo = t_lo * x * x // div
+        t_hi = ceil_div(t_hi * x * x, div)
+        lo = lo + t_lo
+        hi = hi + t_hi
+    }
+    let out = make(lo, hi + 2, q)
+    if n_ < 0 {
+        return rneg(out)
+    }
+    return out
+}
+
+# sinh is increasing: its range from its ends.
+def sinh_range(r) {
+    let low = sinh_point(r.lo, ten(r.p))
+    let high = sinh_point(r.hi, ten(r.p))
+    let p = low.p
+    if high.p > p {
+        p = high.p
+    }
+    return make(rescale(low, p).lo, rescale(high, p).hi, p)
+}
+
+def transcendental(name, vals, options) {
+    let p = working()
+    # exact special values stay exact
+    let a = vals[0]
+    if len(vals) == 1 and a.kind == "exact" {
+        if a.num == 0 and (name == "sin" or name == "tan" or name == "asin" or name == "atan" or name == "sinh" or name == "tanh") {
+            return sci.exact(0, 1)
+        }
+        if a.num == 0 and (name == "cos" or name == "cosh" or name == "exp") {
+            return sci.exact(1, 1)
+        }
+        if a.num == a.den and (name == "ln" or name == "log10" or name == "log2") {
+            return sci.exact(0, 1)
+        }
+        if name == "log10" and a.den == 1 and a.num > 0 {
+            let k = size(a.num) - 1
+            if a.num == ten(k) {
+                return sci.exact(k, 1)
+            }
+        }
+        if name == "log2" and a.den == 1 and a.num > 0 {
+            let k = 0
+            let m = a.num
+            while m % 2 == 0 {
+                m = m // 2
+                k = k + 1
+            }
+            if m == 1 {
+                return sci.exact(k, 1)
+            }
+        }
+    }
+    if (name == "asin" or name == "acos") and len(vals) == 1 and a.kind == "exact" and abs(a.num) == a.den {
+        # asin(+-1) = +-pi/2, acos(1) = 0, acos(-1) = pi, exactly
+        let half = rdiv(pi_range(p + 4), from_exact({num: 2, den: 1}, p))
+        if name == "acos" {
+            if a.num > 0 {
+                return sci.exact(0, 1)
+            }
+            return from_radians(pi_range(p + 4), options)
+        }
+        if a.num > 0 {
+            return from_radians(half, options)
+        }
+        return from_radians(rneg(half), options)
+    }
+    let x = as_range(a, p)
+    if name == "sin" or name == "cos" or name == "tan" {
+        let pair = sin_cos_of(a, options)
+        if name == "sin" {
+            return pair[0]
+        }
+        if name == "cos" {
+            return pair[1]
+        }
+        if rsign(pair[1]) == 0 {
+            if CTX.final {
+                fail("tan is undefined here (cos is zero to at least " + str(CTX.places) + " decimal places)")
+            }
+            undecided("tan near a pole")
+        }
+        return rdiv(pair[0], pair[1])
+    }
+    if name == "asin" {
+        return from_radians(asin_range(x), options)
+    }
+    if name == "acos" {
+        let half = rdiv(pi_range(p + 4), from_exact({num: 2, den: 1}, p))
+        return from_radians(rsub(half, asin_range(x)), options)
+    }
+    if name == "atan" {
+        if a.kind == "exact" {
+            return from_radians(atan_point(a.num, a.den), options)
+        }
+        return from_radians(atan_range(x), options)
+    }
+    if name == "atan2" {
+        let y = x
+        let xx = as_range(vals[1], p)
+        let sx = rsign(xx)
+        let sy = rsign(y)
+        if sx == 0 and sy == 0 {
+            if exact_zero(a) and exact_zero(vals[1]) {
+                fail("atan2(0, 0) is undefined")
+            }
+            undecided("atan2 near the origin")
+        }
+        let pi_r = pi_range(p + 4)
+        if sx > 0 {
+            return from_radians(atan_range(rdiv(y, xx)), options)
+        }
+        if sx < 0 {
+            if sy >= 0 and y.lo >= 0 {
+                return from_radians(radd(atan_range(rdiv(y, xx)), pi_r), options)
+            }
+            if sy < 0 {
+                return from_radians(rsub(atan_range(rdiv(y, xx)), pi_r), options)
+            }
+            undecided("atan2 on the negative x axis")
+        }
+        # x straddles 0: use pi/2 - atan(x / y) on the side of y
+        let half = rdiv(pi_r, from_exact({num: 2, den: 1}, p))
+        if sy > 0 {
+            return from_radians(rsub(half, atan_range(rdiv(xx, y))), options)
+        }
+        return from_radians(rsub(rneg(half), atan_range(rdiv(xx, y))), options)
+    }
+    if name == "exp" {
+        return exp_of(a)
+    }
+    if (name == "sinh" or name == "tanh") and small_argument(x) {
+        # near 0, sinh by its own series: exp(x) - exp(-x) would cancel
+        let sh = sinh_range(x)
+        if name == "sinh" {
+            return sh
+        }
+        let up = exp_range(x)
+        let down = exp_range(rneg(x))
+        return rdiv(sh, rdiv(radd(up, down), from_exact({num: 2, den: 1}, up.p)))
+    }
+    let far = (working() * 11513) // 10000 + 2
+    if name == "tanh" and (x.lo >= far * ten(x.p) or x.hi <= 0 - far * ten(x.p)) {
+        # 1 - |tanh x| = 2 / (e^(2|x|) + 1) < 2 e^(-2|x|), under a unit of
+        # the last place once |x| > (places ln 10 + ln 2) / 2
+        let w = working()
+        if x.lo > 0 {
+            return make(ten(w) - 1, ten(w), w)
+        }
+        return make(0 - ten(w), 1 - ten(w), w)
+    }
+    if name == "sinh" or name == "cosh" or name == "tanh" {
+        let up = exp_of(a)
+        let down = exp_range(rneg(x))
+        if a.kind == "exact" {
+            down = exp_point(0 - a.num, a.den)
+        }
+        if name == "sinh" {
+            return rdiv(rsub(up, down), from_exact({num: 2, den: 1}, up.p))
+        }
+        if name == "cosh" {
+            return rdiv(radd(up, down), from_exact({num: 2, den: 1}, up.p))
+        }
+        return rdiv(rsub(up, down), radd(up, down))
+    }
+    if name == "ln" {
+        return ln_of(a)
+    }
+    if name == "log10" {
+        return rdiv(ln_of(a), ln_point(10, 1))
+    }
+    if name == "log2" {
+        return rdiv(ln_of(a), ln_point(2, 1))
+    }
+    # log(x, base)
+    let ln_base = ln_of(vals[1])
+    if rsign(ln_base) == 0 {
+        if vals[1].kind == "exact" {
+            fail("log base must not be 1")
+        }
+        undecided("log base near 1")
+    }
+    return rdiv(ln_of(a), ln_base)
+}
+
+# ================================================================ whole-number functions on ranges
+def floor_of(r, what) {
+    if rsize(r) - r.p > 650 {
+        fail(BIG_WHOLE)
+    }
+    let s = ten(r.p)
+    let a = r.lo // s
+    let b = r.hi // s
+    if hi_open(r) and r.hi % s == 0 {
+        # strictly below a whole number, however little: the floor is
+        # one less (floor(5 - exp(-7000)) = 4, floor(-exp(-7000)) = -1)
+        b = r.hi // s - 1
+    }
+    if a == b {
+        return sci.exact(a, 1)
+    }
+    if b - a >= 2 and CTX.final {
+        fail(BIG_WHOLE)
+    }
+    edge(what)
+    return sci.exact(b, 1)
+}
+
+def range_call(name, vals, options) {
+    let p = working()
+    let v0 = vals[0]
+    if name == "sqrt" and v0.kind == "exact" and v0.num > 0 and size(v0.den) - size(v0.num) >= 600 {
+        # sqrt(x) for an exact x below 10^-600: x = y 10^-2j with y near 1,
+        # so sqrt(x) = sqrt(y) at j more places (sqrt(10^-3999) without
+        # 10^-3999 written out to its own 4,000 places first)
+        let j = (size(v0.den) - size(v0.num)) // 2
+        let r = sqrt_range(as_range(sci.exact(v0.num * ten(2 * j), v0.den), p))
+        return make(r.lo, r.hi, r.p + j)
+    }
+    let a = as_range(vals[0], p)
+    if name == "sqrt" {
+        return sqrt_range(a)
+    }
+    if name == "root" {
+        let k = vals[1]
+        if k.kind != "exact" or k.den != 1 or k.num < 1 {
+            fail("root needs a positive whole-number index")
+        }
+        return power_range(vals[0], sci.exact(1, k.num))
+    }
+    if name == "abs" {
+        # a side known from the ends or carried from where it was made
+        # (-exp(-7000) is below 0): the value itself or its negation, marks
+        # and all, so abs(-exp(-7000)) stays strictly above 0
+        if known(a) < 0 {
+            return rneg(a)
+        }
+        if known(a) > 0 {
+            return a
+        }
+        let top = abs(a.lo)
+        if abs(a.hi) > top {
+            top = abs(a.hi)
+        }
+        return make(0, top, a.p)
+    }
+    if name == "floor" {
+        return floor_of(a, "floor")
+    }
+    if name == "ceil" {
+        let negated = floor_of(rneg(a), "ceil")
+        return sci.exact(0 - negated.num, 1)
+    }
+    if name == "round" {
+        let places = 0
+        if len(vals) == 2 {
+            if vals[1].kind != "exact" or vals[1].den != 1 or vals[1].num < 0 {
+                fail("round needs 0 or more decimal places")
+            }
+            places = vals[1].num
+        }
+        # half-up: floor(x 10^k + 1/2) / 10^k
+        let shifted = radd(rmul(a, from_exact(sci.exact(ten(places), 1), a.p)), from_exact(sci.exact(1, 2), a.p))
+        let whole = floor_of(shifted, "round")
+        return sci.exact(whole.num, ten(places))
+    }
+    if name == "mod" {
+        let b = as_range(vals[1], p)
+        let times = floor_of(rdiv(a, b), "mod")
+        return rsub(a, rmul(b, from_exact(times, a.p)))
+    }
+    if name == "min" or name == "max" {
+        let best = vals[0]
+        let tied = false
+        for k = 1 to len(vals) - 1 {
+            let v = vals[k]
+            let sg = rsign(rsub(as_range(v, p), as_range(best, p)))
+            if sg == 0 and not (v.kind == "exact" and best.kind == "exact") {
+                tied = true
+            }
+            if (name == "min" and sg < 0) or (name == "max" and sg > 0) {
+                best = v
+            }
+        }
+        if not tied {
+            return best
+        }
+        # two can't be told apart: the smallest (largest) of the ends, a
+        # proved range for the min (max) all the same
+        let out = as_range(vals[0], p)
+        for v in vals {
+            let r = as_range(v, p)
+            let q = out.p
+            if r.p > q {
+                q = r.p
+            }
+            let x = rescale(out, q)
+            let y = rescale(r, q)
+            if name == "min" {
+                out = make(extremes([x.lo, y.lo])[0], extremes([x.hi, y.hi])[0], q)
+            } else {
+                out = make(extremes([x.lo, y.lo])[1], extremes([x.hi, y.hi])[1], q)
+            }
+        }
+        return out
+    }
+    # gcd, lcm, ncr, npr need whole numbers: a range within the places
+    # worked of one is not proof of one (edge: 1,280 places, then an error)
+    let whole = []
+    for v in vals {
+        if v.kind == "exact" {
+            append(whole, v)
+        } else {
+            let f = floor_of(rescale(radd(v, from_exact(sci.exact(1, 2), v.p)), v.p), name)
+            let gap = rsub(v, from_exact(f, v.p))
+            if rsign(gap) != 0 {
+                fail(name + " needs whole numbers")
+            }
+            # within 10^-places of a whole number is not proof of one
+            edge(name + "'s whole-number argument")
+            append(whole, f)
+        }
+    }
+    return sci.call_function(name, whole, options, 0)
+}
+
+# The largest |end| of a range (a bound on |x|).
+def top_of(r) {
+    let t = abs(r.lo)
+    if abs(r.hi) > t {
+        t = abs(r.hi)
+    }
+    return t
+}
+
+# base ^ exponent with a range on either side (or an exact power too big to
+# write out). Whole exponents up to 64 multiply; others go by exp(y ln |x|).
+def power_range(base, exponent) {
+    let p = working()
+    if base.kind == "exact" and base.num > 0 and exponent.kind == "exact" and exponent.num == 1 and exponent.den >= 2 and size(base.den) - size(base.num) >= 600 {
+        # the k-th root of an exact x below 10^-600: x = y 10^(-k j) with y
+        # near 1, so root(x) = root(y) at j more places
+        let k = exponent.den
+        let j = (size(base.den) - size(base.num)) // k
+        let r = power_range(sci.exact(base.num * ten(k * j), base.den), exponent)
+        if r.kind == "exact" {
+            r = from_exact(r, p)
+        }
+        return make(r.lo, r.hi, r.p + j)
+    }
+    let b = as_range(base, p)
+    let s = rsign(b)
+    let whole_power = exponent.kind == "exact" and exponent.den == 1
+    if whole_power and exponent.num == 0 {
+        return sci.exact(1, 1)
+    }
+    if s == 0 {
+        if exact_zero(base) {
+            let ex = as_range(exponent, p)
+            if rsign(ex) > 0 {
+                return sci.exact(0, 1)
+            }
+            fail("division by zero")
+        }
+        # known below 0, however little: a real power only for a whole
+        # exponent or an exact p/q with odd q ((-exp(-7000))^(1/2) has none)
+        let odd_root = exponent.kind == "exact" and exponent.den % 2 == 1
+        if known(b) < 0 and not whole_power and not odd_root {
+            fail("not a real number")
+        }
+        # a sign not proved: only a whole or odd-root power is real either way
+        if known(b) == 0 and b.lo < 0 and not whole_power and not odd_root {
+            edge("the sign under the power")
+        }
+        # a base that is zero to these places, to a positive power, is
+        # within top^y of zero: bound it (and say 0 if that is all we know)
+        let ex = as_range(exponent, p)
+        if rsign(ex) <= 0 {
+            if not CTX.final {
+                undecided("a negative power of a number near zero")
+            }
+            fail("division by zero (the base is zero to at least " + str(CTX.places) + " decimal places)")
+        }
+        let t = top_of(b)
+        if t == 0 {
+            return make(0, 0, b.p)
+        }
+        let bound = exp_range(rmul(ex, ln_range(make(t, t, b.p))))
+        let even = whole_power and exponent.num % 2 == 0
+        if even {
+            return make(0, bound.hi, bound.p)
+        }
+        return make(0 - bound.hi, bound.hi, bound.p)
+    }
+    let magnitude = b
+    if s < 0 {
+        magnitude = rneg(b)
+    }
+    let result = {}
+    if whole_power and abs(exponent.num) <= 64 {
+        result = rpower(magnitude, abs(exponent.num))
+        if exponent.num < 0 {
+            result = rdiv(one_range(result.p), result)
+        }
+    } else {
+        if s < 0 and not whole_power {
+            # a negative base only has a real power for an exact p/q with odd q
+            if not (exponent.kind == "exact" and exponent.den % 2 == 1) {
+                fail("not a real number")
+            }
+        }
+        let ln_base = {}
+        if base.kind == "exact" {
+            ln_base = ln_point(abs(base.num), base.den)
+        } else {
+            ln_base = ln_range(magnitude)
+        }
+        result = exp_range(rmul(as_range(exponent, p), ln_base))
+    }
+    let odd = exponent.kind == "exact" and exponent.num % 2 != 0
+    if s < 0 and odd {
+        return rneg(result)
+    }
+    return result
+}
+
+# ================================================================ how steps name exact operands
+def trim_tail(text) {
+    if not ("." in text) {
+        return text
+    }
+    let out = text
+    while out[len(out) - 1] == "0" {
+        out = out[0:len(out) - 1]
+    }
+    if out[len(out) - 1] == "." {
+        out = out[0:len(out) - 1]
+    }
+    return out
+}
+
+# True when n / d has at most 12 significant digits, so its shown text is
+# exactly it (1e-640 is; 1 + 1e-640 and 1/3 are not).
+def shows_exactly(n, d) {
+    if n == 0 {
+        return true
+    }
+    let rest = d
+    let twos = 0
+    let fives = 0
+    while rest % 2 == 0 {
+        rest = rest // 2
+        twos = twos + 1
+    }
+    while rest % 5 == 0 {
+        rest = rest // 5
+        fives = fives + 1
+    }
+    if rest != 1 {
+        return false
+    }
+    let places = twos
+    if fives > places {
+        places = fives
+    }
+    if places > 3000 {
+        # more decimal places than 12 digits could show (2^-10000)
+        return false
+    }
+    let m = abs(n) * pow(2, places - twos) * pow(5, places - fives)
+    while m % 10 == 0 {
+        m = m // 10
+    }
+    return size(m) <= DIGITS
+}
+
+# An exact n / d written out in full: whole, or every decimal place.
+def full_decimal(n, d) {
+    let sign = ""
+    if n < 0 {
+        sign = "-"
+    }
+    let a = abs(n)
+    if d == 1 {
+        return sign + str(a)
+    }
+    let rest = d
+    let twos = 0
+    let fives = 0
+    while rest % 2 == 0 {
+        rest = rest // 2
+        twos = twos + 1
+    }
+    while rest % 5 == 0 {
+        rest = rest // 5
+        fives = fives + 1
+    }
+    if rest != 1 {
+        return sign + str(a) + "/" + str(d)
+    }
+    let places = twos
+    if fives > places {
+        places = fives
+    }
+    let digits = str(a * pow(2, places - twos) * pow(5, places - fives))
+    while len(digits) <= places {
+        digits = "0" + digits
+    }
+    let cut = len(digits) - places
+    return sign + trim_tail(digits[0:cut] + "." + digits[cut:len(digits)])
+}
+
+let SOURCE_SYMBOLS_1 = {"+": "+", "-": "−", "*": "×", "/": "÷", "^": "^"}
+
+# The expression a node was typed as, rebuilt from its parsed form.
+def source_text(tree) {
+    let kind = tree.node
+    if kind == "num" {
+        let v = tree.value
+        if shows_exactly(v.num, v.den) {
+            return sci.display(v, DIGITS)
+        }
+        return full_decimal(v.num, v.den)
+    }
+    if kind == "name" {
+        return tree.name
+    }
+    if kind == "neg" {
+        return "−" + wrapped(tree.arg)
+    }
+    if kind == "fact" {
+        return wrapped(tree.arg) + "!"
+    }
+    if kind == "call" {
+        let text = tree.name + "("
+        for i = 0 to len(tree.args) - 1 {
+            if i > 0 {
+                text = text + ", "
+            }
+            text = text + bare(source_text(tree.args[i]))
+        }
+        return text + ")"
+    }
+    return side_text(tree.left, tree.op, "left") + " " + SOURCE_SYMBOLS_1[tree.op] + " " + side_text(tree.right, tree.op, "right")
+}
+
+let SOURCE_RANK_1 = {"+": 1, "-": 1, "*": 2, "/": 2, "^": 3}
+
+# A binary operand, in brackets only where leaving them out would change
+# what it means.
+def side_text(tree, parent, side) {
+    if tree.node == "neg" {
+        return "(" + source_text(tree) + ")"
+    }
+    if tree.node != "bin" {
+        return source_text(tree)
+    }
+    let mine = SOURCE_RANK_1[tree.op]
+    let theirs = SOURCE_RANK_1[parent]
+    if mine < theirs or (mine == theirs and (side == "right" or parent == "^")) {
+        return "(" + source_text(tree) + ")"
+    }
+    return source_text(tree)
+}
+
+def wrapped(tree) {
+    if tree.node == "bin" or tree.node == "neg" {
+        return "(" + source_text(tree) + ")"
+    }
+    return source_text(tree)
+}
+
+# A reference with one pair of brackets around all of it taken off, for a
+# function's argument ("ln(1 + x)", not "ln((1 + x))").
+def bare(text) {
+    if len(text) < 2 or text[0] != "(" or text[len(text) - 1] != ")" {
+        return text
+    }
+    let depth = 0
+    for i = 0 to len(text) - 2 {
+        if text[i] == "(" {
+            depth = depth + 1
+        } else if text[i] == ")" {
+            depth = depth - 1
+        }
+        if depth == 0 {
+            return text
+        }
+    }
+    return text[1:len(text) - 1]
+}
+
+# How a step names an exact operand: its value when the shown text is
+# exactly it, else the expression it was typed as.
+def operand_text(tree, n, d) {
+    if shows_exactly(n, d) {
+        return sci.display(sci.exact(n, d), DIGITS)
+    }
+    if tree.node == "bin" {
+        return "(" + source_text(tree) + ")"
+    }
+    return source_text(tree)
+}
+
+# ================================================================ evaluation, with the work
+# Each operation whose value is not exact, or that uses such a value, is a
+# step of the work: "2. step 1 × 3 ≈ 2.07944154168". An operand that is a
+# step is named by its number, so each line reads exactly as worked (the
+# shown digits are that value's proved 12 digits, not what was multiplied).
+# Methods 2 and 3 of the self-check write the same lines on their own.
+let SYMBOLS = {"+": "+", "-": "−", "*": "×", "/": "÷", "^": "^"}
+let ZERO_NOTE = "zero to at least 640 decimal places"
+
+# True when x^(n/d) for a whole x >= 1 has under 4,000 digits, NovaLang's
+# integer limit: n log10(x) < 4000 d (10^3999 fits, 10^4000 doesn't).
+def power_fits(x, n, d) {
+    if x <= 1 or n == 0 {
+        return true
+    }
+    let digits = size(x)
+    if (digits - 1) * n >= 4000 * d {
+        return false
+    }
+    if digits * n < 4000 * d {
+        return true
+    }
+    let lead = x
+    let cut = 0
+    if digits > 15 {
+        lead = x // ten(digits - 15) + 1
+        cut = digits - 15
+    }
+    return n * (log10(lead) + cut) < 3999.9 * d
+}
+
+def exact_fits_power(base, exponent) {
+    # an exact power that would pass NovaLang's 4,000-digit limit is worked
+    # as a range (10^-3000 and 100^1500 stay exact; methods 2 and 3 of the
+    # check use the same rule)
+    if abs(exponent.num) > 4096 * exponent.den {
+        return false
+    }
+    return power_fits(abs(base.num), abs(exponent.num), exponent.den) and power_fits(base.den, abs(exponent.num), exponent.den)
+}
+
+def node(v, ref, stepped) {
+    return {v: v, ref: ref, stepped: stepped}
+}
+
+def leaf(v) {
+    return node(v, sci.display(v, DIGITS), false)
+}
+
+# An exact node, named by its value when that shows exactly, else by what
+# was typed ("ln(1 + 1e-640)", not "ln(1)").
+def exact_leaf(v, tree) {
+    return node(v, operand_text(tree, v.num, v.den), false)
+}
+
+# A node from its value, label and whether any operand was a step.
+def result_node(v0, label, children_stepped) {
+    let v = v0
+    if is_range(v) and rsize(v) - v.p > 1200 {
+        fail(BEYOND)
+    }
+    if is_range(v) and (v.lo != 0 or v.hi != 0) and rsize(v) - v.p <= -3500 {
+        v = tiny_range(known(v0))
+    }
+    if is_range(v) or children_stepped {
+        append(CTX.steps, [label, v])
+        return node(v, "step " + str(len(CTX.steps)), true)
+    }
+    return leaf(v)
+}
+
+def result_of(tree, v, label, children_stepped) {
+    let out = result_node(v, label, children_stepped)
+    if not out.stepped {
+        return exact_leaf(v, tree)
+    }
+    return out
+}
+
+let INCREASING = ["exp", "ln", "log10", "log2", "sqrt", "sinh", "tanh", "atan", "asin"]
+
+# The sign of A - B for tree = f(A) - f(B), f strictly increasing, when
+# A - B is settled; 0 otherwise. Worked without adding to the work.
+def increasing_sign(tree, options) {
+    let l = tree.left
+    let r = tree.right
+    if l.node != "call" or r.node != "call" or l.name != r.name or not (l.name in INCREASING) or len(l.args) != 1 or len(r.args) != 1 {
+        return 0
+    }
+    let kept = len(CTX.steps)
+    let a = eval_node(l.args[0], options).v
+    let b = eval_node(r.args[0], options).v
+    let trimmed = []
+    for k = 0 to kept - 1 {
+        append(trimmed, CTX.steps[k])
+    }
+    CTX["steps"] = trimmed
+    if a.kind == "exact" and b.kind == "exact" {
+        let d = sci.sub(a, b)
+        if d.num > 0 {
+            return 1
+        }
+        if d.num < 0 {
+            return -1
+        }
+        return 0
+    }
+    return rsign(rsub(as_range(a, working()), as_range(b, working())))
+}
+
+def exact_op(op, a, b) {
+    if op == "+" {
+        return sci.add(a, b)
+    }
+    if op == "-" {
+        return sci.sub(a, b)
+    }
+    if op == "*" {
+        return sci.mul(a, b)
+    }
+    return sci.divide(a, b)
+}
+
+def eval_node(tree, options) {
+    let kind = tree.node
+    if kind == "num" {
+        return exact_leaf(tree.value, tree)
+    }
+    if kind == "name" {
+        if tree.name == "pi" {
+            return result_node(pi_range(working()), "π", false)
+        }
+        if tree.name == "e" {
+            return result_node(e_range(working()), "e", false)
+        }
+        return leaf(sci.eval_ast(tree, options))
+    }
+    if kind == "neg" {
+        let a = eval_node(tree.arg, options)
+        let v = {}
+        if is_range(a.v) {
+            v = rneg(a.v)
+        } else {
+            v = sci.negate(a.v)
+        }
+        return result_of(tree, v, "−" + a.ref, a.stepped)
+    }
+    if kind == "fact" {
+        let a = eval_node(tree.arg, options)
+        let v = a.v
+        if is_range(v) {
+            # a whole number to the places worked is not proof of one
+            let f = floor_of(radd(v, from_exact(sci.exact(1, 2), v.p)), "!")
+            if rsign(rsub(v, from_exact(f, v.p))) != 0 {
+                fail("factorial needs a whole number from 0 to 1000")
+            }
+            # within 10^-places of a whole number is not proof of one
+            edge("!'s whole-number argument")
+            v = f
+        }
+        let out = sci.eval_ast({node: "fact", arg: {node: "num", value: v}}, options)
+        return result_of(tree, out, a.ref + "!", a.stepped)
+    }
+    if kind == "call" {
+        let vals = []
+        let refs = []
+        let any_range = false
+        let any_step = false
+        for argument in tree.args {
+            let a = eval_node(argument, options)
+            if is_range(a.v) {
+                any_range = true
+            }
+            if a.stepped {
+                any_step = true
+            }
+            append(vals, a.v)
+            append(refs, bare(a.ref))
+        }
+        let label = tree.name + "("
+        for i = 0 to len(refs) - 1 {
+            if i > 0 {
+                label = label + ", "
+            }
+            label = label + refs[i]
+        }
+        label = label + ")"
+        let v = {}
+        if tree.name in TRANSCENDENTAL {
+            v = transcendental(tree.name, vals, options)
+        } else if not any_range {
+            if tree.name == "sqrt" or tree.name == "root" {
+                # the exact root when there is one; a float that doesn't
+                # fit (the root of 10^-700) is worked as a range instead
+                try {
+                    v = sci.call_function(tree.name, vals, options, tree.at)
+                } catch problem {
+                    if not ("float" in str(problem) or "finite" in str(problem)) {
+                        throw(str(problem))
+                    }
+                    v = {kind: "float"}
+                }
+            } else {
+                v = sci.call_function(tree.name, vals, options, tree.at)
+            }
+            if v.kind == "float" {
+                # sqrt or root of a non-square: prove it
+                v = range_call(tree.name, vals, options)
+            }
+        } else {
+            v = range_call(tree.name, vals, options)
+        }
+        return result_of(tree, v, label, any_step)
+    }
+    let left = eval_node(tree.left, options)
+    let right = eval_node(tree.right, options)
+    let label = left.ref + " " + SYMBOLS[tree.op] + " " + right.ref
+    let stepped = left.stepped or right.stepped
+    let a = left.v
+    let b = right.v
+    let v = {}
+    if tree.op == "^" {
+        if not is_range(a) and not is_range(b) and b.den == 1 and abs(b.num) > 4096 and a.num != 0 and power_fits(abs(a.num), abs(b.num), 1) and power_fits(a.den, abs(b.num), 1) {
+            # a whole power past the engine's 4,096 that still fits 4,000
+            # digits, worked exactly here (2^-10000 stays exact)
+            let n = abs(b.num)
+            let top = pow(abs(a.num), n)
+            let bottom = pow(a.den, n)
+            if a.num < 0 and n % 2 == 1 {
+                top = 0 - top
+            }
+            if b.num < 0 {
+                let held = top
+                top = bottom
+                bottom = held
+                if bottom < 0 {
+                    top = 0 - top
+                    bottom = 0 - bottom
+                }
+            }
+            return result_of(tree, sci.exact(top, bottom), label, stepped)
+        }
+        if not is_range(a) and not is_range(b) and exact_fits_power(a, b) {
+            let out = {kind: "float"}
+            try {
+                out = sci.power(a, b)
+            } catch problem {
+                # a root with no exact form whose float doesn't fit (of
+                # 10^-700): worked as a range below
+                if not ("float" in str(problem) or "finite" in str(problem)) {
+                    throw(str(problem))
+                }
+            }
+            if out.kind != "float" {
+                return result_of(tree, out, label, stepped)
+            }
+        }
+        return result_of(tree, power_range(a, b), label, stepped)
+    }
+    if not is_range(a) and not is_range(b) {
+        # exact when the fraction fits 4,000 digits; past that (1e-3000 -
+        # 2^-10000 needs a 6,000-digit denominator) worked as a range below
+        if size(a.num) + size(a.den) + size(b.num) + size(b.den) < 3900 {
+            # short enough that no product can pass 4,000 digits
+            v = exact_op(tree.op, a, b)
+            return result_of(tree, v, label, stepped)
+        }
+        let fits = {yes: true}
+        try {
+            v = exact_op(tree.op, a, b)
+        } catch problem {
+            if not ("too many digits" in str(problem)) {
+                throw(str(problem))
+            }
+            fits["yes"] = false
+        }
+        if fits.yes {
+            return result_of(tree, v, label, stepped)
+        }
+    }
+    let p = working()
+    let x = as_range(a, p)
+    let y = as_range(b, p)
+    if tree.op == "+" {
+        v = radd(x, y)
+    } else if tree.op == "-" {
+        v = rsub(x, y)
+        if rsign(v) == 0 and known(v) == 0 {
+            # f(A) - f(B) for a strictly increasing f has the sign of A - B
+            # (exp(-6000) - exp(-7000) > 0 though both are below 10^-2000)
+            v = signed(v, increasing_sign(tree, options))
+        }
+    } else if tree.op == "*" {
+        # a product or quotient past 10^1200 is refused before it is worked
+        # (its digits would overflow first)
+        if rmag(x) + rmag(y) > 1202 {
+            fail(BEYOND)
+        }
+        v = rmul(x, y)
+    } else {
+        if b.kind == "exact" and b.num == 0 {
+            fail("division by zero")
+        }
+        if rsign(y) != 0 and rmag(x) - rmag(y) > 1202 {
+            fail(BEYOND)
+        }
+        v = rdiv(x, y)
+    }
+    return result_of(tree, v, label, stepped)
+}
+
+# The 12 significant digits of a range: {decided, zero, text}. Decided when
+# both ends show the same text; zero when it holds 0.
+def range_text(r) {
+    let s = ten(r.p)
+    # not settled but within 10^-640 of 0: the last level shows 0 with the
+    # note, which is true of it (sin(pi + 10^-660)). A range that holds 0
+    # but reaches past 10^-640 (root(exp(-7000), 15), whose size was lost)
+    # is not: it stays unsettled, and becomes an error
+    let near = abs(r.lo) * ten(640) < s and abs(r.hi) * ten(640) < s
+    if rsign(r) == 0 {
+        return {decided: false, zero: near, text: "0"}
+    }
+    let lo_text = signed_text(r.lo, s)
+    let hi_text = signed_text(r.hi, s)
+    return {decided: lo_text == hi_text, zero: lo_text != hi_text and near, text: lo_text}
+}
+
+def signed_text(n, d) {
+    if n == 0 {
+        return "0"
+    }
+    if n < 0 {
+        return "-" + sci.significant_text(0 - n, d, DIGITS)
+    }
+    return sci.significant_text(n, d, DIGITS)
+}
+
+# A value as a step shows it: "= 3", "≈ 0.69314718056", or at the last level
+# "≈ 0 (zero to at least 640 decimal places)". {} when not decided yet.
+def value_text(v) {
+    if v.kind == "exact" {
+        return {text: "= " + sci.display(v, DIGITS)}
+    }
+    let t = range_text(v)
+    if t.decided {
+        return {text: "≈ " + t.text}
+    }
+    if t.zero and CTX.final {
+        return {text: "≈ 0 (" + ZERO_NOTE + ")"}
+    }
+    return {}
+}
+
+export def proof_line(has_range, has_steps, notes) {
+    let text = ""
+    if has_range or has_steps {
+        text = "Proved: every shown digit is certain."
+    }
+    for n in notes {
+        text = text + " Note: " + n + "."
+    }
+    return trim(text)
+}
+
+# text -> {value, display, exact_text, notes, work, proof, places, proved}.
+# One pass at CTX.places: {n} when every step and the answer are settled,
+# {retry: what} when a whole-number decision asks for more places, {} when
+# only more places will do.
+def attempt(tree, settings) {
+    CTX["notes"] = copy_list(CTX.ids)
+    CTX["steps"] = []
+    let outcome = {}
+    try {
+        outcome = {n: eval_node(tree, settings)}
+    } catch problem {
+        let message = str(problem)
+        if "retry:" in message and not CTX.retry {
+            return {retry: message[index_after(message, "retry: "):len(message)]}
+        }
+        if not ("undecided:" in message) {
+            throw(problem)
+        }
+        if not CTX.final {
+            return {}
+        }
+        if not CTX.retry {
+            return {retry: DIGITS_LEFT}
+        }
+        throw(problem)
+    }
+    let lines = []
+    let all_decided = true
+    for k = 0 to len(CTX.steps) - 1 {
+        let shown = value_text(CTX.steps[k][1])
+        if "text" in shown {
+            if k < MAX_STEPS {
+                append(lines, str(k + 1) + ". " + CTX.steps[k][0] + " " + shown.text)
+            }
+        } else {
+            all_decided = false
+        }
+    }
+    let v = outcome.n.v
+    if all_decided and "text" in value_text(v) {
+        return {n: {v: v, lines: lines}}
+    }
+    if CTX.final and not CTX.retry {
+        return {retry: DIGITS_LEFT}
+    }
+    if CTX.final {
+        fail(DIGITS_LEFT + " can't be proved to 12 digits within " + str(RETRY_PLACES) + " decimal places (it is too close to zero or to a rounding edge)")
+    }
+    return {}
+}
+
+def copy_list(items) {
+    let out = []
+    for x in items {
+        append(out, x)
+    }
+    return out
+}
+
+def index_after(text, part) {
+    for i = 0 to len(text) - len(part) {
+        if text[i:i + len(part)] == part {
+            return i + len(part)
+        }
+    }
+    return 0
+}
+
+def finish(done, places) {
+    let v = done.v
+    let notes = CTX.notes
+    let display = ""
+    if v.kind == "exact" {
+        display = sci.display(v, DIGITS)
+    } else if range_text(v).decided {
+        display = range_text(v).text
+    } else {
+        display = "0"
+        append(notes, ZERO_NOTE)
+    }
+    let exact = ""
+    if v.kind == "exact" {
+        exact = sci.exact_text(v)
+    }
+    return {value: v, display: display, exact_text: exact, notes: notes, work: done.lines, proof: proof_line(is_range(v), len(CTX.steps) > 0, notes), places: places, proved: is_range(v)}
+}
+
+# Exact identities, applied before anything is worked, each named in the
+# notes: ln(exp(x)) = ln(e^x) = x, log10(10^x) = x and log2(2^x) = x for
+# every real x, and sin = tan = 0, cos = ±1 at whole multiples of π (180 in
+# degrees). floor(ln(e^3)) is 3 by proof, not by matching 640 places.
+let ID_LN = "used ln(e^x) = x exactly"
+let ID_LOG10 = "used log10(10^x) = x exactly"
+let ID_LOG2 = "used log2(2^x) = x exactly"
+let ID_PI = "used sin = tan = 0 and cos = ±1 at whole multiples of π (180°) exactly"
+
+def identities(tree, angle, used) {
+    let kind = tree.node
+    if kind == "neg" or kind == "fact" {
+        return {node: kind, arg: identities(tree.arg, angle, used)}
+    }
+    if kind == "bin" {
+        return {node: "bin", op: tree.op, left: identities(tree.left, angle, used), right: identities(tree.right, angle, used)}
+    }
+    if kind != "call" {
+        return tree
+    }
+    let inside = []
+    for x in tree.args {
+        append(inside, identities(x, angle, used))
+    }
+    let out = {node: "call", name: tree.name, args: inside}
+    if "at" in tree {
+        out["at"] = tree.at
+    }
+    if len(inside) != 1 {
+        return out
+    }
+    let inner = inside[0]
+    if tree.name == "ln" and inner.node == "call" and inner.name == "exp" and len(inner.args) == 1 {
+        return used_id(used, ID_LN, inner.args[0])
+    }
+    if inner.node == "bin" and inner.op == "^" {
+        let base = inner.left
+        if tree.name == "ln" and base.node == "name" and base.name == "e" {
+            return used_id(used, ID_LN, inner.right)
+        }
+        if base.node == "num" and base.value.den == 1 {
+            if tree.name == "log10" and base.value.num == 10 {
+                return used_id(used, ID_LOG10, inner.right)
+            }
+            if tree.name == "log2" and base.value.num == 2 {
+                return used_id(used, ID_LOG2, inner.right)
+            }
+        }
+    }
+    if tree.name == "sin" or tree.name == "cos" or tree.name == "tan" {
+        let k = half_turns(inner, angle)
+        if "k" in k {
+            let v = 0
+            if tree.name == "cos" {
+                v = 1
+                if k.k % 2 != 0 {
+                    v = -1
+                }
+            }
+            return used_id(used, ID_PI, {node: "num", value: {kind: "exact", num: v, den: 1}})
+        }
+    }
+    return out
+}
+
+def used_id(used, text, tree) {
+    if not (text in used) {
+        append(used, text)
+    }
+    return tree
+}
+
+# {k} when t is written as k π (radians) or 180 k (degrees) with k whole:
+# pi, -pi, 3*pi, pi*3, -2*pi, 180, -360, 2*180.
+def half_turns(t, angle) {
+    if t.node == "neg" {
+        let inner = half_turns(t.arg, angle)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if angle == "rad" and t.node == "name" and t.name == "pi" {
+        return {k: 1}
+    }
+    if angle == "deg" and t.node == "num" and t.value.den == 1 and t.value.num % 180 == 0 {
+        return {k: t.value.num // 180}
+    }
+    if t.node == "bin" and t.op == "*" {
+        let a = whole_literal(t.left)
+        let b = half_turns(t.right, angle)
+        if "k" in a and "k" in b {
+            return {k: a.k * b.k}
+        }
+        let c = half_turns(t.left, angle)
+        let d = whole_literal(t.right)
+        if "k" in c and "k" in d {
+            return {k: c.k * d.k}
+        }
+    }
+    return {}
+}
+
+def whole_literal(t) {
+    if t.node == "neg" {
+        let inner = whole_literal(t.arg)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if t.node == "num" and t.value.den == 1 {
+        return {k: t.value.num}
+    }
+    return {}
+}
+
+# Only numbers and + - * / ^, negation and ! (no names or functions).
+def plain(tree) {
+    let kind = tree.node
+    if kind == "num" {
+        return true
+    }
+    if kind == "neg" or kind == "fact" {
+        return plain(tree.arg)
+    }
+    if kind == "bin" {
+        return plain(tree.left) and plain(tree.right)
+    }
+    return false
+}
+
+export def evaluate(text, options) {
+    let settings = {angle: "rad"}
+    if type(options) == "dict" and "angle" in options {
+        settings["angle"] = options.angle
+    }
+    if settings.angle != "rad" and settings.angle != "deg" {
+        fail("angle must be rad or deg")
+    }
+    CTX["ids"] = []
+    let tree = identities(sci.parse(sci.tokenize(text)), settings.angle, CTX.ids)
+    # plain arithmetic on numbers (no names, no functions): the exact engine
+    # alone gives the same exact answer, with no steps to prove
+    if plain(tree) {
+        let quick = {kind: ""}
+        try {
+            quick = sci.eval_ast(tree, settings)
+        } catch problem {
+            quick = {kind: ""}
+        }
+        if quick.kind == "exact" {
+            return {value: quick, display: sci.display(quick, DIGITS), exact_text: sci.exact_text(quick), notes: CTX.ids, work: [], proof: proof_line(false, false, CTX.ids), places: LEVELS[0], proved: false}
+        }
+    }
+    CTX["cache"] = {}
+    CTX["retry"] = false
+    for i = 0 to len(LEVELS) - 1 {
+        CTX["places"] = LEVELS[i]
+        CTX["final"] = i == len(LEVELS) - 1
+        let outcome = attempt(tree, settings)
+        if "n" in outcome {
+            return finish(outcome.n, LEVELS[i])
+        }
+        if "retry" in outcome {
+            # once more at 1,280 places, for a whole-number decision or
+            # digits that 640 places can't settle (mod(10^645 pi, 1))
+            CTX["places"] = RETRY_PLACES
+            CTX["retry"] = true
+            let again = {}
+            try {
+                again = attempt(tree, settings)
+            } catch problem {
+                CTX["retry"] = false
+                if "too many digits" in str(problem) {
+                    fail(outcome.retry + " can't be decided within the available precision (640 decimal places, and more would pass OmniCalc's 4,000-digit limit)")
+                }
+                if "undecided:" in str(problem) {
+                    fail(outcome.retry + " can't be decided at " + str(RETRY_PLACES) + " decimal places")
+                }
+                throw(problem)
+            }
+            CTX["retry"] = false
+            if "n" in again {
+                return finish(again.n, RETRY_PLACES)
+            }
+            if outcome.retry == DIGITS_LEFT {
+                fail(DIGITS_LEFT + " can't be proved to 12 digits within " + str(RETRY_PLACES) + " decimal places (it is too close to zero or to a rounding edge)")
+            }
+            fail(outcome.retry + " can't be decided at " + str(RETRY_PLACES) + " decimal places")
+        }
+    }
+    fail("could not prove this answer")
+}

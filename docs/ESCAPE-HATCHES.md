@@ -255,7 +255,10 @@ rediscovers them.
   - round half-up to 12 significant figures with integer arithmetic.
   This matches Python's `Decimal(float)` digit for digit.
 - **Precision ceiling:** transcendentals are binary doubles (about 15–17 significant digits),
-  which is why the display uses 12.
+  which is why the display uses 12. **The Math screen no longer shows them** (PR 24): it uses
+  `src/math/proved.nova`, which proves every shown digit with whole-number ranges (up to 640
+  places), so sin(pi) shows 0 with a note instead of 1.22464679915e-16. `scientific.evaluate`
+  keeps the floats for its other callers (unit values are parsed with it, and must be exact).
 - **`PI` and `E` used to be undefined inside imported modules** (found while implementing M8).
   Since NovaLang 2.2.0 they are defined there too. `scientific.nova` still uses
   `MATH_PI = 3.141592653589793` and `MATH_E = 2.718281828459045`, verified bit-identical to

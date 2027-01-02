@@ -224,7 +224,7 @@ def fits_exact_power(v, n) {
 }
 
 # base ^ exponent, exact when possible (docs/M8-MATH-DESIGN.md "Exactness").
-def power(base, exponent) {
+export def power(base, exponent) {
     if is_exact(base) and is_exact(exponent) {
         if exponent.den == 1 {
             if fits_exact_power(base, exponent.num) {
@@ -288,7 +288,7 @@ def float_to_exact(x) {
 # ================================================================ display
 
 # numerator / denominator rounded half-up (away from zero) to an integer.
-def round_half_up(n, d) {
+export def round_half_up(n, d) {
     if n >= 0 {
         return (2 * n + d) // (2 * d)
     }
@@ -349,7 +349,7 @@ def terminating_places(d, limit) {
 
 # |n| / d (n > 0) to `digits` significant figures, half-up, with the
 # design's notation rules: scientific when the exponent is >= 12 or <= -7.
-def significant_text(n, d, digits) {
+export def significant_text(n, d, digits) {
     # The decimal exponent of the leading digit.
     let e = digit_count(n) - digit_count(d)
     let probe = {e: e}
@@ -365,7 +365,18 @@ def significant_text(n, d, digits) {
     let shift = digits - 1 - probe.e
     let m = 0
     if shift >= 0 {
-        m = round_half_up(n * pow(10, shift), d)
+        # take common powers of 10 out first: 1 / 10^3999 needs no 10^4010
+        let up = shift
+        let down = d
+        while up > 0 and down % 10 == 0 {
+            let k = 1
+            while k * 2 <= up and down % pow(10, k * 2) == 0 {
+                k = k * 2
+            }
+            up = up - k
+            down = down // pow(10, k)
+        }
+        m = round_half_up(n * pow(10, up), down)
     } else {
         m = round_half_up(n, d * pow(10, 0 - shift))
     }
@@ -840,7 +851,7 @@ def expect_close(state) {
 
 # ================================================================ evaluation
 
-let FUNCTION_ARITY = {
+export let FUNCTION_ARITY = {
     sqrt: [1, 1], root: [2, 2], abs: [1, 1], floor: [1, 1], ceil: [1, 1], round: [1, 2],
     mod: [2, 2], min: [1, 1000], max: [1, 1000], gcd: [2, 2], lcm: [2, 2], ncr: [2, 2], npr: [2, 2],
     sin: [1, 1], cos: [1, 1], tan: [1, 1], asin: [1, 1], acos: [1, 1], atan: [1, 1], atan2: [2, 2],
@@ -921,7 +932,7 @@ def sqrt_value(v) {
     return float_value(sqrt(to_float(v)))
 }
 
-def call_function(name, vals, options, at) {
+export def call_function(name, vals, options, at) {
     if not (name in FUNCTION_ARITY) {
         fail("unknown function \"" + name + "\" at position " + str(at))
     }

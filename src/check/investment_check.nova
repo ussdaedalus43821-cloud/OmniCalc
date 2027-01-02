@@ -497,10 +497,22 @@ def xirr_test_3(flows) {
             let l = se.ln_scaled(a + b, b, places)
             let lo = 0
             let hi = 0
+            # -d ln(1 + e) / 365 over ln(1 + e) in [l0, l1], d >= 0. Every
+            # term is multiplied by the same positive exp(-top), which keeps
+            # the sign and keeps the powers small over thousands of years
+            # (Genesis, PR 23: 0001-01-01 passed the 4,000-digit limit).
+            let exponents = []
+            let top = 0
             for f in flows {
-                # -d ln(1 + e) / 365 over ln(1 + e) in [l0, l1], d >= 0
                 let y = [0 - ceil_div(f[0] * l[1], 365), 0 - (f[0] * l[0] // 365)]
-                let e = se.exp_scaled(y, places)
+                append(exponents, y)
+                if len(exponents) == 1 or y[1] > top {
+                    top = y[1]
+                }
+            }
+            for i = 0 to len(flows) - 1 {
+                let f = flows[i]
+                let e = se.exp_scaled([exponents[i][0] - top, exponents[i][1] - top], places)
                 if f[1] >= 0 {
                     lo = lo + f[1] * e[0]
                     hi = hi + f[1] * e[1]
@@ -786,7 +798,19 @@ def shown_shares(cell) {
 }
 
 # Method 1: every figure the screen shows, as shown.
+let COLUMNS = ["symbol", "shares", "avg_cost", "cost_basis", "price", "value", "gain", "gain_pct", "annualized"]
+let KINDS = ["text", "decimal", "money", "money", "money", "money", "money", "percent", "percent"]
+
 def shown(result) {
+    # the table's layout is part of what it shows: a value column formatted
+    # as text would show 200.00 as 20000 (Genesis, PR 23)
+    if result.columns != COLUMNS or result.column_kinds != KINDS or result.scale != 2 {
+        throw("the positions table isn't laid out as the screen's")
+    }
+    let extra = result.extra_tables[0]
+    if extra.title != "Allocation" or extra.columns != ["symbol", "value", "weight"] or extra.column_kinds != ["text", "money", "percent"] {
+        throw("the allocation table isn't laid out as the screen's")
+    }
     let rows = []
     let returns = []
     for row in result.rows {

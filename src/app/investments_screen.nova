@@ -98,6 +98,19 @@ def money_weighted(lots, value_minor, as_of, unit) {
     append(flows, {date_serial: as_of, amount: money.make(value_minor, unit.scale, unit.currency)})
     let ordered = sort_by_date(flows)
     let days = as_of - span.first
+    # Bought all on one day exactly 365 days ago: XIRR is exactly value /
+    # cost - 1, a fraction that can sit on a rounding edge (200.00 -> 200.01
+    # is 0.005%, shown 0.01%), where a root search's last digit can fall
+    # on either side.
+    let one_day = {yes: true}
+    for lot in lots {
+        if lot.date_serial != span.first {
+            one_day["yes"] = false
+        }
+    }
+    if days == 365 and one_day.yes and span.cost > 0 {
+        return {num: (value_minor - span.cost) * rates.MICRO, den: span.cost}
+    }
     if days > 0 and span.cost > 0 and value_minor > 0 {
         let guess = inv.cagr(money.make(span.cost, unit.scale, unit.currency), money.make(value_minor, unit.scale, unit.currency), {num: days, den: 365}).rate
         return cf.xirr_from_guess(ordered, guess)

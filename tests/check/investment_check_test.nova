@@ -1,5 +1,5 @@
 # module: investment_check
-# expect: 22
+# expect: 24
 #
 # The Investments self-check: CAGR and XIRR proved inside their 0.01%
 # rounding two independent ways (powers and roots; logs and exponentials),
@@ -35,7 +35,7 @@ t.check("its returns: XIRR 5.42%, CAGR 0.99%, portfolio 4.56%", [checked.answer.
 t.check("a 0.005% gain over a year is exactly on the edge: rounds up to 0.01%", run([[["A", "1", "200.00", "200.01", "2026-01-01"]], "2027-01-01"], []).methods[1].returns, [1])
 t.check("the same tie, by logs and exponentials", run([[["A", "1", "200.00", "200.01", "2026-01-01"]], "2027-01-01"], []).methods[2].returns, [1])
 let tie = run([[["A", "1", "200.00", "200.01", "2026-01-01"]], "2027-01-01"], [])
-t.check("its money-weighted return: the float XIRR says 0.00% and is outvoted", [tie.status, tie.outvoted, tie.answer.portfolio], ["majority", 1, 1])
+t.check("its money-weighted return: exactly value / cost - 1 after 365 days, so the screen shows 0.01% too", [tie.status, tie.answer.portfolio], ["verified", 1])
 t.check("quadrupling over two years: exactly 100.00% (a perfect square)", run([[["A", "1", "100.00", "400.00", "2025-01-01"]], "2027-01-01"], []).answer.returns, [10000])
 t.check("worth nothing: -100.00%, every method", run([[["A", "1", "100.00", "0.00", "2025-06-01"], ["A", "1", "100.00", "0.00", "2026-06-01"]], "2027-01-01"], []).answer, {total_cost: 20000, total_value: 0, total_gain: -20000, total_gain_pct: -10000, rows: [["A", 2000000, 10000, 20000, 0, 0, -20000, -10000]], weights: [["A", 0, "-"]], returns: [-10000], portfolio: -10000})
 t.check("too large to annualize (a doubling in a day): shown as -", run([[["A", "1", "10.00", "20.00", "2026-12-31"]], "2027-01-01"], []).answer.returns, ["-"])
@@ -113,5 +113,11 @@ def tamper_each(typed) {
 }
 let tally = tamper_each(example)
 t.check("every shown figure changed by one unit is caught: all " + str(tally[1]), tally[0], tally[1])
+
+let retyped = screen.calculate(example[0], example[1])
+retyped.column_kinds[5] = "text"
+t.check("a column shown as the wrong type (200.00 as 20000): outvoted", sc.verify("investments", example, retyped, []).outvoted, 1)
+let ancient = run([[["A", "1", "100.00", "150.00", "0001-01-01"], ["A", "1", "100.00", "150.00", "1500-06-01"]], "2027-01-01"], [])
+t.check("lots from the year 1 and 1500: verified (no 4,000-digit limit)", ancient.status, "verified")
 
 t.finish()
