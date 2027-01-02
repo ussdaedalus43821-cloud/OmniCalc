@@ -24,7 +24,6 @@
   --err-soft: #fdeeed;
   --lower: #0f766e;
   --upper: #c2570c;
-  --third: #6d4bc2;
   --bar-edge: #ffffff;
   --shadow: 0 1px 2px rgba(20, 25, 27, 0.06), 0 4px 16px rgba(20, 25, 27, 0.05);
   --radius: 14px;
@@ -53,7 +52,6 @@
   --err-soft: #2c1513;
   --lower: #2cc4b0;
   --upper: #f08a4b;
-  --third: #b39bf2;
   --bar-edge: #151b1a;
   --shadow: none;
 }
@@ -80,8 +78,7 @@
     --err-soft: #2c1513;
     --lower: #2cc4b0;
     --upper: #f08a4b;
-    --third: #b39bf2;
-    --bar-edge: #151b1a;
+      --bar-edge: #151b1a;
     --shadow: none;
   }
 }
@@ -245,27 +242,3 @@ details ul { margin: 0.5rem 0 0; padding-left: 1.2rem; color: var(--muted); }
   .checking::before { content: "This answer was still being checked, so it isn't printed."; }
 }
 
-/* ---- project pages: the picture panel (src/app/picture.nova draws it) ---- */
-.project .lead { margin: 0 0 1rem; color: var(--muted); max-width: 60rem; }
-.picture { margin: 0 0 0.75rem; }
-.picture svg { display: block; width: 100%; height: auto; max-height: 20rem; }
-.picture text { font: 600 14px var(--font); fill: var(--ink); }
-.picture .pic-caption { font-weight: 500; fill: var(--muted); }
-.pic-roof { fill: var(--surface-2); stroke: var(--muted); stroke-width: 2; }
-.pic-loan { fill: var(--surface-2); stroke: var(--muted); stroke-width: 2; }
-.pic-down, .key.pic-down { fill: var(--lower); background: var(--lower); }
-.key.pic-loan { background: var(--surface-2); border: 1px solid var(--muted); }
-.pic-door { fill: var(--upper); opacity: 0.85; }
-.pic-window { fill: var(--accent-soft); stroke: var(--muted); stroke-width: 2; }
-.pic-ground { stroke: var(--muted); stroke-width: 2; }
-.pic-pi, .key.pic-pi { fill: var(--lower); background: var(--lower); }
-.pic-tax, .key.pic-tax { fill: var(--upper); background: var(--upper); }
-.pic-insurance, .key.pic-insurance { fill: var(--third); background: var(--third); }
-.pic-pi, .pic-tax, .pic-insurance, .pic-down { stroke: var(--bar-edge); stroke-width: 1; }
-.picture-legend { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.25rem 1rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); font-size: 0.95rem; }
-.picture-legend .key { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; margin-right: 0.4rem; vertical-align: -1px; }
-.picture-hidden { color: var(--warn); }
-.part { margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--line); }
-.part h2 { font-size: 1rem; margin: 0 0 0.25rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.project-answer .part p:first-of-type { font-size: 1.25rem; line-height: 1.3; }
-.answer.stale .picture, .checking .picture { opacity: 0.45; }

@@ -35,7 +35,7 @@
   // The page arrives with its example answer already checked at build time;
   // if that check wasn't verified, it's logged here too (this device only).
   if (answerBox.querySelector(".check-majority, .check-failed")) {
-    console.warn("OmniCalc self-check: the example answer on this page did not verify.");
+    console.warn("Self-check: the example answer on this page did not verify.");
   }
 
   engine.start()
@@ -66,20 +66,6 @@
     answerBox.classList.add("stale");
     result.classList.add("stale");
   });
-
-  // A project page (form data-live) works itself out again a moment after
-  // typing stops, so the picture and every linked answer follow the inputs.
-  let liveTimer = null;
-  let liveSubmit = false;
-  if (form.dataset.live === "true") {
-    form.addEventListener("input", () => {
-      clearTimeout(liveTimer);
-      liveTimer = setTimeout(() => {
-        liveSubmit = true;
-        form.requestSubmit();
-      }, 600);
-    });
-  }
 
   // While a self-check runs, the answer is shown dimmed and marked
   // "checking": it can't be selected, copied or printed (web/site.css), and
@@ -133,7 +119,7 @@
       }
       if (checked.check_status !== "verified") {
         // The self-check's record stays on this device: the console only.
-        console.warn("OmniCalc self-check " + checked.check_status + ": " + checked.check_log);
+        console.warn("Self-check " + checked.check_status + ": " + checked.check_log);
       }
       answerBox.innerHTML = checked.html.answer;
       result.innerHTML = checked.html.details;
@@ -158,9 +144,6 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    clearTimeout(liveTimer);
-    const scroll = !liveSubmit;
-    liveSubmit = false;
     button.disabled = true;
     showError("");
     status.textContent = "Calculating...";
@@ -177,7 +160,7 @@
         result.innerHTML = answer.html.details;
         answerBox.classList.remove("stale");
         result.classList.remove("stale");
-        if (scroll && !window.matchMedia("(min-width: 900px)").matches) {
+        if (!window.matchMedia("(min-width: 900px)").matches) {
           answerBox.scrollIntoView({ behavior: "smooth", block: "start" });
         }
         if (answer.check_pending) {

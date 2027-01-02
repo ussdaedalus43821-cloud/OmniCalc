@@ -1,5 +1,5 @@
 {
- "comment": "Every calculator and category on the site. tools/build_web.py builds the home page, the category pages, the calculator pages, search and the sitemap from this list. A calculator's address is /<slug>/, so moving it to another category never breaks a link. 'old' is an address it had before, which now forwards to the new one. A project page (projects) joins several calculators on one page with a picture (app.PROJECTS); one marked preview is built but not linked, searched or indexed yet.",
+ "comment": "Every calculator and category on the site. tools/build_web.py builds the home page, the category pages, the calculator pages, search and the sitemap from this list. A calculator's address is /<slug>/, so moving it to another category never breaks a link. 'old' is an address it had before, which now forwards to the new one.",
  "categories": [
   {"slug": "money", "name": "Money & investing", "blurb": "Loans, savings, interest, retirement and taxes"},
   {"slug": "home-auto", "name": "Home & auto", "blurb": "Mortgages, rent or buy, car loans and fuel"},
@@ -57,17 +57,6 @@
    "blurb": "Tax and total price",
    "intro": "The sales tax on a price and what you'll pay in total. Type your combined state and local rate; the tax is worked out exactly and rounded once, to the cent.",
    "keywords": ["tax", "price with tax", "state tax", "local tax", "vat", "total price"]
-  }
- ],
- "projects": [
-  {
-   "slug": "buy-a-house", "project": "buy_house", "category": "home-auto", "preview": true,
-   "name": "Buy a house",
-   "title": "Buy a House: your monthly payment, pictured",
-   "description": "Buying a home, in one place with exact math: the monthly payment with property tax and insurance, pictured beside the house.",
-   "blurb": "The house and its monthly cost in one picture",
-   "intro": "One page for buying a home. The picture shows how much of the price is your down payment and how each month's payment splits into the loan, property tax and insurance. Every number in the picture is also listed in words, and each answer is checked three ways.",
-   "keywords": ["home buying", "house", "mortgage", "property tax", "home insurance", "down payment"]
   }
  ]
 }

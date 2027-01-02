@@ -14,7 +14,6 @@ JavaScript calls (web/engine/engine-core.js):
     calculate_page_json(key, inputs) -> JSON: {ok: true, html: {answer, details}, ms[,
                                        check_pending]} or {ok: false, error, ms}
     check_page_json(key, inputs)    -> JSON: {ok: true, html, check_status, check_log, ms}
-    (both page calls also take a project key: app.PROJECTS, see the end of this file)
 A screen with a self-check (app.self_check) also carries `check` (the vote
 and the three methods' results), check_status, and check_log: a JSON text the
 page writes to the browser console when a check isn't verified. Nothing is
@@ -111,8 +110,6 @@ def calculate_page_json(screen_key, inputs_json):
     answer dimmed as "checking", and check_page_json gives the checked HTML."""
     inputs = json.loads(inputs_json)
     start = time.perf_counter()
-    if screen_key in app.PROJECTS_BY_KEY:
-        return calculate_project_page(screen_key, inputs_json, inputs, start)
     try:
         result = app.calculate(screen_key, *inputs)
     except app.CalculationError as error:
@@ -131,8 +128,6 @@ def check_page_json(screen_key, inputs_json):
     or calculates it again."""
     inputs = json.loads(inputs_json)
     start = time.perf_counter()
-    if screen_key in app.PROJECTS_BY_KEY:
-        return check_project_page(screen_key, inputs_json, inputs, start)
     pending = _pending.pop(screen_key, None)
     if pending is not None and pending[0] == inputs_json:
         result = pending[1]
@@ -146,45 +141,3 @@ def check_page_json(screen_key, inputs_json):
                       "methods": check["methods"], "method_names": check["method_names"]}, sort_keys=True)
     return json.dumps({"ok": True, "ms": "{:.1f}".format(app.elapsed_ms(start)), "check_status": check["status"],
                        "check_log": log, "html": web_render.render_result(screen_key, result, check, inputs)})
-
-
-# ---- project pages (app.PROJECTS): the same two steps for every part ----
-# calculate_page_json and check_page_json take a project key as well as a
-# screen key. The first answer is the picture and every part, marked
-# "checking"; the check then checks each part with its own 2-of-3 vote and
-# returns the checked HTML: each part with its own badge, and the picture
-# only when no part was outvoted or failed (web_render.render_project).
-
-def calculate_project_page(project_key, inputs_json, inputs, start):
-    try:
-        project = app.calculate_project(project_key, *inputs)
-    except app.CalculationError as error:
-        return json.dumps({"ok": False, "error": str(error), "ms": "{:.1f}".format(app.elapsed_ms(start))})
-    ms = "{:.1f}".format(app.elapsed_ms(start))
-    _pending[project_key] = (inputs_json, project)
-    return json.dumps({"ok": True, "ms": ms, "check_pending": True,
-                       "html": web_render.render_project(project_key, project, pending=True)})
-
-
-def check_project_page(project_key, inputs_json, inputs, start):
-    pending = _pending.pop(project_key, None)
-    if pending is not None and pending[0] == inputs_json:
-        project = pending[1]
-    else:
-        try:
-            project = app.calculate_project(project_key, *inputs)
-        except app.CalculationError as error:
-            return json.dumps({"ok": False, "error": str(error), "ms": "{:.1f}".format(app.elapsed_ms(start))})
-    checks = app.self_check_project(project)
-    statuses = [check["status"] for check in checks if check is not None]
-    status = "verified"
-    if "majority" in statuses:
-        status = "majority"
-    if "failed" in statuses:
-        status = "failed"
-    log = json.dumps({"project": project_key, "inputs": inputs,
-                      "parts": [{"screen": part["screen"], "status": check["status"], "methods": check["methods"],
-                                 "method_names": check["method_names"]}
-                                for part, check in zip(project["parts"], checks) if check is not None]}, sort_keys=True)
-    return json.dumps({"ok": True, "ms": "{:.1f}".format(app.elapsed_ms(start)), "check_status": status,
-                       "check_log": log, "html": web_render.render_project(project_key, project, checks)})

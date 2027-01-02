@@ -97,30 +97,7 @@ def catalog():
             raise SystemExit("calculators.json: {} has an unknown category {}".format(calculator["slug"], calculator["category"]))
         if calculator["screen"] not in app.SCREENS_BY_KEY:
             raise SystemExit("calculators.json: {} uses an unknown screen {}".format(calculator["slug"], calculator["screen"]))
-    for project in data.get("projects", []):
-        for field in ("slug", "project", "category", "name", "title", "description", "intro", "blurb", "keywords"):
-            if field not in project:
-                raise SystemExit("calculators.json: project {} has no {}".format(project.get("slug", "?"), field))
-        if project["slug"] in seen:
-            raise SystemExit("calculators.json: {} is listed twice".format(project["slug"]))
-        seen.add(project["slug"])
-        if project["category"] not in slugs:
-            raise SystemExit("calculators.json: {} has an unknown category {}".format(project["slug"], project["category"]))
-        if project["project"] not in app.PROJECTS_BY_KEY:
-            raise SystemExit("calculators.json: {} uses an unknown project {}".format(project["slug"], project["project"]))
     return data
-
-
-def listed(data):
-    """Calculators and the project pages that aren't previews: what the home
-    page, category pages, search and the sitemap show. A preview project is
-    built (for testing) but not linked, searched or indexed."""
-    return data["calculators"] + [project for project in data.get("projects", []) if not project.get("preview")]
-
-
-def project_pages():
-    """project key -> built page path, as web_render.PROJECT_PAGES must list them."""
-    return {project["project"]: project["slug"] + "/index.html" for project in catalog().get("projects", [])}
 
 
 def calculator_pages():
@@ -172,11 +149,11 @@ def tile(calculator, root):
 
 def render_home(data, root=""):
     names = {category["slug"]: category["name"] for category in data["categories"]}
-    popular = [calculator for calculator in listed(data) if calculator.get("popular")]
+    popular = [calculator for calculator in data["calculators"] if calculator.get("popular")]
     tiles = "".join(tile(calculator, root) for calculator in popular)
     categories = []
     for category in data["categories"]:
-        count = len([calculator for calculator in listed(data) if calculator["category"] == category["slug"]])
+        count = len([calculator for calculator in data["calculators"] if calculator["category"] == category["slug"]])
         note = "<span class=\"count\">{} calculator{}</span>".format(count, "" if count == 1 else "s") if count else \
             "<span class=\"count soon\">Coming soon</span>"
         categories.append("<li><a class=\"tile\" href=\"{}category/{}/\"><strong>{}</strong><span>{}</span>{}</a></li>".format(
@@ -188,7 +165,7 @@ def render_home(data, root=""):
 
 def render_category(data, category):
     root = "../../"
-    members = [calculator for calculator in listed(data) if calculator["category"] == category["slug"]]
+    members = [calculator for calculator in data["calculators"] if calculator["category"] == category["slug"]]
     values = dict(base_values(root), category_name=category["name"], category_lower=category["name"].lower(),
                   category_blurb=category["blurb"], category_blurb_lower=category["blurb"].lower())
     page = fill(read_template("category.html"), values)
@@ -222,7 +199,7 @@ def near_spellings(word):
 def search_index(data):
     names = {category["slug"]: category["name"] for category in data["categories"]}
     items = []
-    for calculator in listed(data):
+    for calculator in data["calculators"]:
         parts = [calculator["name"], names[calculator["category"]], calculator["blurb"]] + calculator["keywords"]
         text = " ".join(parts).lower()
         near = sorted({spelling for word in re.findall(r"[a-z0-9]+", text) for spelling in near_spellings(word)})
@@ -233,7 +210,7 @@ def search_index(data):
 
 def sitemap(data, base_url):
     paths = [""] + ["category/{}/".format(category["slug"]) for category in data["categories"]]
-    paths += ["{}/".format(calculator["slug"]) for calculator in listed(data)] + ["guarantees/"]
+    paths += ["{}/".format(calculator["slug"]) for calculator in data["calculators"]] + ["guarantees/"]
     rows = "".join("<url><loc>{}{}</loc></url>".format(esc(base_url), esc(path)) for path in paths)
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{}</urlset>\n".format(rows)
 
@@ -261,27 +238,6 @@ def render_page(screen_key):
     result = app.calculate(screen_key, *inputs)
     rendered = web_render.render_result(screen_key, result, app.self_check(screen_key, inputs, result), inputs)
     page = template.replace(FORM_MARK, web_render.render_form(screen_key))
-    page = page.replace(ANSWER_MARK, rendered["answer"])
-    return page.replace(RESULT_MARK, rendered["details"])
-
-
-def render_project_page(project_key):
-    """A project's page: its picture and every linked part's answer, checked,
-    then its one form, filled in by the same renderer the browser runs."""
-    data = catalog()
-    entry = next(item for item in data["projects"] if item["project"] == project_key)
-    category = next(item for item in data["categories"] if item["slug"] == entry["category"])
-    robots = "noindex" if entry.get("preview") else "index, follow"
-    values = dict(base_values("../"), name=entry["name"], title=entry["title"], description=entry["description"],
-                  intro=entry["intro"], project=project_key, category_slug=category["slug"], category_name=category["name"],
-                  robots=robots)
-    template = fill(read_template("project.html"), values)
-    for mark in (FORM_MARK, ANSWER_MARK, RESULT_MARK):
-        if template.count(mark) != 1:
-            raise SystemExit("project.html ({}) needs exactly one {}".format(entry["slug"], mark))
-    project = app.calculate_project(project_key, *app.default_project_inputs(project_key))
-    rendered = web_render.render_project(project_key, project, app.self_check_project(project))
-    page = template.replace(FORM_MARK, web_render.render_form(project_key))
     page = page.replace(ANSWER_MARK, rendered["answer"])
     return page.replace(RESULT_MARK, rendered["details"])
 
@@ -340,8 +296,6 @@ def build(out_dir, pyodide_mode):
     data = catalog()
     if calculator_pages() != web_render.PAGES:
         raise SystemExit("web/calculators.json and web_render.PAGES list different calculator pages")
-    if project_pages() != web_render.PROJECT_PAGES:
-        raise SystemExit("web/calculators.json and web_render.PROJECT_PAGES list different project pages")
 
     def write(path, text):
         target = os.path.join(out_dir, path)
@@ -355,8 +309,6 @@ def build(out_dir, pyodide_mode):
     write("guarantees/index.html", render_text_page("guarantees.html"))
     for screen_key, page_name in sorted(web_render.PAGES.items()):
         write(page_name, render_page(screen_key))
-    for project_key, page_name in sorted(web_render.PROJECT_PAGES.items()):
-        write(page_name, render_project_page(project_key))
     for calculator in data["calculators"]:
         if calculator.get("old"):
             write(calculator["old"], render_forward(calculator["slug"] + "/", calculator["name"]))
