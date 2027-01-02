@@ -1,25 +1,52 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-root="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OmniCalc: free calculators with exact math</title>
-<meta name="description" content="Free calculators that work everything out exactly, to the cent.">
+<meta name="color-scheme" content="light dark">
 <link rel="stylesheet" href="site.css">
+<script src="site.js"></script>
+<title>DaedCalc: Free calculators with exact, checked math</title>
+<meta name="description" content="Every answer is worked out exactly, in whole numbers, then checked three independent ways before it&#x27;s shown. The math runs on your own device, and nothing you type is sent anywhere.">
 </head>
 <body>
-<header class="site-header"><a class="brand" href="index.html">OmniCalc</a><span class="tagline">Exact math, to the cent</span></header>
-<main class="calculator">
-<h1>Free calculators with exact math</h1>
-<p class="intro">OmniCalc works money out in whole cents with one rounding rule, so every answer adds up exactly. The math runs on your own device.</p>
-<ul class="catalog">
-<li><a href="mortgage.html">Mortgage calculator</a><span>Monthly payment, interest, payoff time and extra payments</span></li>
-<li><a href="auto-loan.html">Auto loan calculator</a><span>Car payment with sales tax, trade-in and total cost</span></li>
-<li><a href="tip.html">Tip calculator</a><span>Tip, total and an even split to the cent</span></li>
-<li><a href="percentage.html">Percentage calculator</a><span>Percent of, what percent, and percent change</span></li>
-<li><a href="sales-tax.html">Sales tax calculator</a><span>Tax and total price</span></li>
-</ul>
+<a class="skip" href="#main">Skip to the calculator</a>
+<header class="site-header">
+<div class="header-inner">
+<a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true">D</span>DaedCalc</a>
+<span class="tagline">Exact math you can check</span>
+<form class="search header-search" role="search" action="index.html" data-root="">
+<label class="skip" for="site-search">Search calculators</label>
+<input id="site-search" type="search" name="q" placeholder="Search calculators" autocomplete="off" aria-controls="site-search-results" aria-expanded="false">
+<ul id="site-search-results" class="search-results" role="listbox" hidden></ul>
+</form>
+<div class="header-tools"><button type="button" class="theme-switch" aria-label="Switch between light and dark mode">Dark mode</button></div>
+</div>
+</header>
+<main id="main" class="page">
+<section class="hero">
+<h1>Free calculators with exact, checked math</h1>
+<p class="lead">Every answer is worked out exactly, in whole numbers, then checked three independent ways before it&#x27;s shown. The math runs on your own device, and nothing you type is sent anywhere.</p>
+<form class="search hero-search" role="search" action="index.html" data-root="">
+<label class="skip" for="home-search">Search calculators</label>
+<input id="home-search" type="search" name="q" placeholder="What do you want to work out? Try &ldquo;car payment&rdquo;" autocomplete="off" aria-controls="home-search-results" aria-expanded="false">
+<ul id="home-search-results" class="search-results" role="listbox" hidden></ul>
+</form>
+</section>
+<h2>Most used</h2>
+<ul class="tiles"><li><a class="tile" href="mortgage/"><strong>Mortgage calculator</strong><span>Monthly payment with tax and insurance, interest and extra payments</span></a></li><li><a class="tile" href="auto-loan/"><strong>Auto loan calculator</strong><span>Car payment with sales tax, trade-in and total cost</span></a></li><li><a class="tile" href="tip/"><strong>Tip calculator</strong><span>Tip, total and an even split to the cent</span></a></li><li><a class="tile" href="percentage/"><strong>Percentage calculator</strong><span>Percent of, what percent, and percent change</span></a></li><li><a class="tile" href="sales-tax/"><strong>Sales tax calculator</strong><span>Tax and total price</span></a></li></ul>
+<h2>Browse by category</h2>
+<ul class="tiles"><li><a class="tile" href="category/money/"><strong>Money &amp; investing</strong><span>Loans, savings, interest, retirement and taxes</span><span class="count soon">Coming soon</span></a></li><li><a class="tile" href="category/home-auto/"><strong>Home &amp; auto</strong><span>Mortgages, rent or buy, car loans and fuel</span><span class="count">2 calculators</span></a></li><li><a class="tile" href="category/everyday/"><strong>Everyday</strong><span>Tips, percentages, discounts and sales tax</span><span class="count">3 calculators</span></a></li><li><a class="tile" href="category/school/"><strong>School &amp; education</strong><span>Grades, GPA, test scores and study time</span><span class="count soon">Coming soon</span></a></li><li><a class="tile" href="category/math/"><strong>Math &amp; statistics</strong><span>Scientific, fractions, averages and equations</span><span class="count soon">Coming soon</span></a></li><li><a class="tile" href="category/health/"><strong>Health &amp; fitness</strong><span>BMI, calories, heart rate and pace</span><span class="count soon">Coming soon</span></a></li><li><a class="tile" href="category/convert/"><strong>Unit converters</strong><span>Length, weight, volume, temperature and currency</span><span class="count soon">Coming soon</span></a></li><li><a class="tile" href="category/date-time/"><strong>Date &amp; time</strong><span>Ages, date differences, countdowns and time zones</span><span class="count soon">Coming soon</span></a></li><li><a class="tile" href="category/science/"><strong>Science &amp; engineering</strong><span>Physics, electricity, chemistry and half-life</span><span class="count soon">Coming soon</span></a></li><li><a class="tile" href="category/dev/"><strong>Developer tools</strong><span>Encoders, converters, subnets and IDs</span><span class="count soon">Coming soon</span></a></li></ul>
 </main>
-<footer class="site-footer"><p><a href="test.html">Engine test page</a></p></footer>
+<footer class="site-footer">
+<div class="footer-inner">
+<ul class="footer-links">
+<li><a href="index.html">All calculators</a></li>
+<li><a href="guarantees/">What DaedCalc guarantees</a></li>
+<li><a href="https://github.com/ussdaedalus43821-cloud/OmniCalc/issues/new?title=Calculator+suggestion%3A+&amp;body=Which+calculator+would+you+like+to+see%2C+and+what+would+you+use+it+for%3F%0A%0A%28Nothing+is+sent+until+you+submit+this+issue.%29" target="_blank" rel="noopener">Suggest a calculator</a></li>
+</ul>
+<p>Every answer is worked out exactly and checked three independent ways before it's shown. Your numbers stay on your device: nothing you type is sent anywhere.</p>
+</div>
+</footer>
 </body>
 </html>

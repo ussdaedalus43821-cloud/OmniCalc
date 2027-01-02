@@ -15,7 +15,7 @@ let SCALE = inputs.SCALE
 let ASSUMPTIONS = [
     "Sales tax = price x tax rate, rounded half-up to the cent.",
     "Total = price + sales tax.",
-    "The rate is the combined rate you type (state plus local); OmniCalc doesn't look rates up."
+    "The rate is the combined rate you type (state plus local); rates aren't looked up."
 ]
 
 export def calculate(price_text, rate_text) {

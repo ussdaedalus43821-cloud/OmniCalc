@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<link rel="stylesheet" href="../site.css">
+<script src="../site.js"></script>
+<title>Percentage Calculator: exact percent of, percent and percent change | DaedCalc</title>
+<meta name="description" content="Free percentage calculator with exact math: X% of Y, X is what percent of Y, and percent change, exact whenever possible.">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the calculator</a>
+<header class="site-header">
+<div class="header-inner">
+<a class="brand" href="../index.html"><span class="brand-mark" aria-hidden="true">D</span>DaedCalc</a>
+<span class="tagline">Exact math you can check</span>
+<form class="search header-search" role="search" action="../index.html" data-root="../">
+<label class="skip" for="site-search">Search calculators</label>
+<input id="site-search" type="search" name="q" placeholder="Search calculators" autocomplete="off" aria-controls="site-search-results" aria-expanded="false">
+<ul id="site-search-results" class="search-results" role="listbox" hidden></ul>
+</form>
+<div class="header-tools"><button type="button" class="theme-switch" aria-label="Switch between light and dark mode">Dark mode</button></div>
+</div>
+</header>
+<main id="main" class="calculator">
+<p class="breadcrumb"><a href="../index.html">Home</a> &rsaquo; <a href="../category/everyday/">Everyday</a></p>
+<h1>Percentage calculator</h1>
+<div class="layout">
+<section id="answer" class="answer" aria-live="polite"><p>15% of 80 is exactly <strong>12</strong>.</p><p class="check check-ok"><span aria-hidden="true">&#10003;</span> Checked three independent ways: all three agree.</p></section>
+<form class="inputs" data-screen="percentage">
+<label for="f-mode">Calculate</label><select id="f-mode" name="mode" data-order="0"><option value="of" selected>What is X% of Y?</option><option value="is_what">X is what % of Y?</option><option value="change">% change from X to Y</option></select><label for="f-x">X</label><span class="signed"><input id="f-x" name="x" data-order="1" inputmode="decimal" autocomplete="off" value="15"><button type="button" class="sign" data-sign-for="f-x" aria-label="Make X negative or positive">&plusmn;</button></span><label for="f-y">Y</label><span class="signed"><input id="f-y" name="y" data-order="2" inputmode="decimal" autocomplete="off" value="80"><button type="button" class="sign" data-sign-for="f-y" aria-label="Make Y negative or positive">&plusmn;</button></span>
+<button type="submit">Calculate</button>
+<p class="engine-status" role="status">Loading the exact-math engine...</p>
+<p class="error" role="alert" hidden></p>
+</form>
+<div class="results">
+<div id="result"><dl class="facts"><div><dt>Result</dt><dd>12</dd></div></dl><details><summary>Details</summary><div class="table-wrap"><table><thead><tr><th scope="col">Item</th><th scope="col">Value</th></tr></thead><tbody><tr><td>X</td><td>15.000000</td></tr><tr><td>Y</td><td>80.000000</td></tr><tr><td>Result</td><td>12</td></tr></tbody></table></div></details><details><summary>How this was calculated</summary><ul><li>The numbers are used exactly as typed (up to 6 decimal places); nothing is rounded along the way.</li><li>The answer is shown exactly when it has 6 decimal places or fewer, and otherwise rounded half-up to 6 places (marked &quot;about&quot;). An answer smaller than that gets 6 significant digits.</li><li>Percent change = (new - old) / |old| x 100: it&#x27;s measured against the size of the old value, and a move to a bigger number is an increase, even below zero.</li></ul></details></div>
+<aside class="ad-slot" aria-label="Advertisement"><span>Advertisement</span></aside>
+</div>
+</div>
+<p class="intro">What is X% of Y, what percent X is of Y, or the percent change from X to Y. The numbers are used exactly as typed, and the answer says when it&#x27;s exact and when it&#x27;s rounded.</p>
+</main>
+<aside class="ad-slot ad-bottom" aria-label="Advertisement"><span>Advertisement</span></aside>
+<footer class="site-footer">
+<div class="footer-inner">
+<ul class="footer-links">
+<li><a href="../index.html">All calculators</a></li>
+<li><a href="../guarantees/">What DaedCalc guarantees</a></li>
+<li><a href="https://github.com/ussdaedalus43821-cloud/OmniCalc/issues/new?title=Calculator+suggestion%3A+&amp;body=Which+calculator+would+you+like+to+see%2C+and+what+would+you+use+it+for%3F%0A%0A%28Nothing+is+sent+until+you+submit+this+issue.%29" target="_blank" rel="noopener">Suggest a calculator</a></li>
+</ul>
+<p>Every answer is worked out exactly and checked three independent ways before it's shown. Your numbers stay on your device: nothing you type is sent anywhere.</p>
+</div>
+</footer>
+<script src="../engine/client.js"></script>
+<script src="../engine/page.js"></script>
+</body>
+</html>

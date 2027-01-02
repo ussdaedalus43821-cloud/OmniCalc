@@ -2,10 +2,10 @@
  "pyodide_version": "0.28.3",
  "pyodide_index_url": "../pyodide/",
  "pages": {
-  "mortgage": "mortgage.html",
-  "auto_loan": "auto-loan.html",
-  "tip": "tip.html",
-  "percentage": "percentage.html",
-  "sales_tax": "sales-tax.html"
+  "mortgage": "mortgage/index.html",
+  "auto_loan": "auto-loan/index.html",
+  "tip": "tip/index.html",
+  "percentage": "percentage/index.html",
+  "sales_tax": "sales-tax/index.html"
  }
 }

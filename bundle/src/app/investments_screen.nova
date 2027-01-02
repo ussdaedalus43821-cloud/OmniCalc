@@ -26,7 +26,7 @@ import "../finance/cashflow.nova" as cf
 let PERCENT_SCALE = 2
 
 let ASSUMPTIONS = [
-    "Prices are typed in, not fetched: OmniCalc works offline.",
+    "Prices are typed in, not fetched: it works offline.",
     "Cost basis = shares x cost per share summed over a symbol's lots, rounded once to the cent; value likewise at the current price.",
     "Annualized return: one dated lot = CAGR over actual days / 365; several dated lots = money-weighted (XIRR); blank dates = not shown.",
     "Portfolio return = XIRR of every purchase and today's total value, shown only when every lot has a date.",

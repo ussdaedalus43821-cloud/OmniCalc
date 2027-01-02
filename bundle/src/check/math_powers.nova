@@ -570,11 +570,11 @@ def ln_iv(x) {
 def sin_cos_small(a, b, s_) {
     # |a / b| < 10^-3: sin by t - t^3/6 + t^5/120 - ..., cos by 1 - t^2/2 + ...
     # Alternating with shrinking terms: the value is within the first term
-    # left out; each term is rounded up, at most one unit off.
+    # left out; each term is rounded up, at most two units off. A term is
+    # multiplied by x / b twice, not by x^2 / b^2 once, so a long input (the
+    # 1,280-place exp(-800) under 1 - cos) stays within 4,000 digits.
     let scale = ten(s_)
     let x = abs(a)
-    let t2n = x * x
-    let t2d = b * b
     let sine = scale * x // b
     let term = ceil_div(scale * x, b)
     let cosine = scale
@@ -582,8 +582,8 @@ def sin_cos_small(a, b, s_) {
     let k = 0
     while term > 1 or cterm > 1 {
         k = k + 1
-        term = ceil_div(term * t2n, t2d * (2 * k) * (2 * k + 1))
-        cterm = ceil_div(cterm * t2n, t2d * (2 * k - 1) * (2 * k))
+        term = ceil_div(ceil_div(term * x, b) * x, b * (2 * k) * (2 * k + 1))
+        cterm = ceil_div(ceil_div(cterm * x, b) * x, b * (2 * k - 1) * (2 * k))
         if k % 2 == 1 {
             sine = sine - term
             cosine = cosine - cterm
@@ -592,7 +592,7 @@ def sin_cos_small(a, b, s_) {
             cosine = cosine + cterm
         }
     }
-    let slack = k + 3
+    let slack = 2 * k + 3
     let sv = from_fixed(sine - slack, sine + slack, s_)
     if a < 0 {
         sv = vneg(sv)

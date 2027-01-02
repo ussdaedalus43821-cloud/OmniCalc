@@ -477,11 +477,11 @@ def exp_fix(v) {
 def sin_cos_tiny(a, b, s) {
     # |a / b| < 10^-3: Taylor. Both series alternate with shrinking terms,
     # so the value is within the first term left out of the partial sum;
-    # each term is rounded up, at most one unit off.
+    # each term is rounded up, at most two units off. A term is multiplied by
+    # x / b twice, not by x^2 / b^2 once, so a long input (the 1,280-place
+    # exp(-800) under 1 - cos) stays within 4,000 digits.
     let scale = p10(s)
     let x = abs(a)
-    let t2a = x * x
-    let t2b = b * b
     let sine = scale * x // b
     let term = up_div(scale * x, b)
     let cosine = scale
@@ -489,8 +489,8 @@ def sin_cos_tiny(a, b, s) {
     let k = 0
     while term > 1 or cterm > 1 {
         k = k + 1
-        term = up_div(term * t2a, t2b * (2 * k) * (2 * k + 1))
-        cterm = up_div(cterm * t2a, t2b * (2 * k - 1) * (2 * k))
+        term = up_div(up_div(term * x, b) * x, b * (2 * k) * (2 * k + 1))
+        cterm = up_div(up_div(cterm * x, b) * x, b * (2 * k - 1) * (2 * k))
         if k % 2 == 1 {
             sine = sine - term
             cosine = cosine - cterm
@@ -499,7 +499,7 @@ def sin_cos_tiny(a, b, s) {
             cosine = cosine + cterm
         }
     }
-    let slack = k + 3
+    let slack = 2 * k + 3
     let sv = fix(sine - slack, sine + slack, s)
     if a < 0 {
         sv = minus_of(sv)
