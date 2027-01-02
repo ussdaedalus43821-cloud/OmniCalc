@@ -185,6 +185,10 @@ export def shows_exactly(n, d) {
     if fives > places {
         places = fives
     }
+    if places > 3000 {
+        # more decimal places than 12 digits could show (2^-10000)
+        return false
+    }
     let m = abs(n) * pow(2, places - twos) * pow(5, places - fives)
     while m % 10 == 0 {
         m = m // 10

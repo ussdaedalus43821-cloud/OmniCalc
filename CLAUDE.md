@@ -591,14 +591,22 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     A range above 10^1200 (exp(2763) and up, 10^3000 × pi) is refused the same way by all three
     methods, and a product or quotient is checked before it is worked, as its digits would run
     past the integers; tanh past (places ln 10 + ln 2) / 2 is within a unit of ±1. floor, ceil,
-    round and mod of a non-exact value above 10^600 are refused (no method pins its units digit).
+    round and mod of a non-exact value above 10^650 are refused (no method pins its units digit),
+    and so is a whole part two or more apart at 640 places. Whole powers past the engine's 4,096
+    stay exact while they fit (2^-10000); exact arithmetic that would pass 4,000 digits is
+    worked as ranges. A value below 10^-3500 is kept as within 10^-3600 of 0, on its known side,
+    the same way in all three methods; tiny arguments take shortcuts (sin, tan, asin, atan,
+    sinh, tanh, ln(1 + u) within a factor 1 ± 10^-w of x or u; cos, cosh, exp within a unit of 1).
   - **The 0 note** (all three methods, the same rule): at 640 places, a value whose digits
     aren't settled and whose ends are both within 10^-640 of 0 (or hold 0) shows 0 with "zero to
     at least 640 decimal places". cos near 1 is kept to the usual places in every method, so
     1 - cos(10^-650) is such a value everywhere.
-  - **Known signs**: exp's ranges are marked above 0, and the mark follows negation, products,
-    quotients and sums of the same sign, so ceil(2^-10000) = 1 and floor(-exp(-6000)) = -1 even
-    though the value is [0, 10^-places].
+  - **Known signs and open ends**: exp's ranges, and the tiny shortcuts above, are marked on
+    their side of 0; the mark follows negation, products, quotients and sums of the same sign.
+    A sum with a term known above 0 is strictly above the other term's lower end (and below 0,
+    below its upper end), so ceil(exp(-7000) + 5) = 6 and floor(5 - exp(-7000)) = 4. floor
+    uses an open upper end that sits on a whole number. What no mark settles (exp(-6000) -
+    exp(-7000), both within 10^-places of 0) still meets the edge rule.
   - **The work**: every operation on a non-exact value is a step. Operands that are steps are
     named by number; an exact operand by its value when that shows exactly, else by what was
     typed ("ln(1 + 1 ÷ 10 ^ 640)", not "ln(1)"). Each step's digits are that value's own proved

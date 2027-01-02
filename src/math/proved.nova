@@ -135,10 +135,34 @@ def rescale(r, p) {
     }
     if p > r.p {
         let s = ten(p - r.p)
-        return signed({kind: "range", lo: r.lo * s, hi: r.hi * s, p: p}, known(r))
+        return opened(signed({kind: "range", lo: r.lo * s, hi: r.hi * s, p: p}, known(r)), lo_open(r), hi_open(r))
     }
     let s = ten(r.p - p)
-    return signed({kind: "range", lo: r.lo // s, hi: ceil_div(r.hi, s), p: p}, known(r))
+    return opened(signed({kind: "range", lo: r.lo // s, hi: ceil_div(r.hi, s), p: p}, known(r)), lo_open(r), hi_open(r))
+}
+
+# Whether the value is strictly inside an end: exp(-7000) is in (0, 10^-w]
+# and 5 + exp(-7000) in (5, 5 + 10^-w], so its ceil is 6.
+def lo_open(r) {
+    if "ls" in r and r.ls {
+        return true
+    }
+    return known(r) > 0 and r.lo <= 0
+}
+def hi_open(r) {
+    if "hs" in r and r.hs {
+        return true
+    }
+    return known(r) < 0 and r.hi >= 0
+}
+def opened(r, ls, hs) {
+    if ls {
+        r["ls"] = true
+    }
+    if hs {
+        r["hs"] = true
+    }
+    return r
 }
 
 # The sign a range is known to have: from its ends, or carried from where
@@ -195,11 +219,11 @@ def radd(a, b) {
     if known(a) == known(b) {
         same = known(a)
     }
-    return signed(make(x.lo + y.lo, x.hi + y.hi, p), same)
+    return opened(signed(make(x.lo + y.lo, x.hi + y.hi, p), same), lo_open(x) or lo_open(y), hi_open(x) or hi_open(y))
 }
 
 def rneg(a) {
-    return signed(make(0 - a.hi, 0 - a.lo, a.p), 0 - known(a))
+    return opened(signed(make(0 - a.hi, 0 - a.lo, a.p), 0 - known(a)), hi_open(a), lo_open(a))
 }
 
 def rsub(a, b) {
@@ -405,12 +429,21 @@ def exp_fraction(n_, d_, q) {
 
 # A positive range to a whole power n >= 0.
 def rpower(r, n) {
-    let result = make(ten(r.p), ten(r.p), r.p)
+    if n == 0 {
+        return make(ten(r.p), ten(r.p), r.p)
+    }
+    # no 1 written out at the base's scale to start (a tiny base at 3,668
+    # places times 10^3668 would pass 4,000 digits)
+    let result = {none: true}
     let base = r
     let k = n
     while k > 0 {
         if k % 2 == 1 {
-            result = rmul(result, base)
+            if "none" in result {
+                result = base
+            } else {
+                result = rmul(result, base)
+            }
         }
         k = k // 2
         if k > 0 {
@@ -511,6 +544,17 @@ def ln_point(a, b) {
 def ln_point_near(a, b) {
     if a == b {
         return make(0, 0, working())
+    }
+    let w = working() + 4
+    if size(b) - size(abs(a - b)) > w + 1 {
+        # a / b = 1 + u with |u| < 10^-w: ln(1 + u) is u times a factor
+        # within 10^-w of 1, on u's side of 0 (ln(1 + 2^-10000) > 0)
+        let u = from_exact(sci.exact(a - b, b), w)
+        let sg = 1
+        if a < b {
+            sg = -1
+        }
+        return signed(rmul(u, make(ten(w) - 1, ten(w) + 1, w)), sg)
     }
     let da = size(a)
     let db = size(b)
@@ -716,7 +760,22 @@ def sqrt_range(r) {
 }
 
 # atan of an exact x = n_ / d_.
+# f(x) = x (1 + O(x^2)) for a tiny x (asin, atan): |x| < 10^-(w/2 + 2)
+# makes x^2 under 10^-w, so f(x) is x times a factor within 10^-w of 1,
+# on x's side of 0. {} when x isn't that small.
+def tiny_odd(r) {
+    let w = working() + 4
+    if (r.lo == 0 and r.hi == 0) or rsize(r) - r.p > 0 - (w // 2 + 2) {
+        return {}
+    }
+    return signed(rmul(r, make(ten(w) - 1, ten(w) + 1, w)), known(r))
+}
+
 def atan_point(n_, d_) {
+    let t0 = tiny_odd(from_exact(sci.exact(n_, d_), working()))
+    if "kind" in t0 {
+        return t0
+    }
     let q = working() + 4
     let magnitude = size(abs(n_)) - size(d_)
     if magnitude < 0 {
@@ -747,6 +806,10 @@ def atan_point(n_, d_) {
 }
 
 def atan_range(r) {
+    let t0 = tiny_odd(r)
+    if "kind" in t0 {
+        return t0
+    }
     let low = atan_point(r.lo, ten(r.p))
     let high = atan_point(r.hi, ten(r.p))
     let p = low.p
@@ -783,6 +846,10 @@ def from_radians(r, options) {
 }
 
 def asin_range(x) {
+    let t0 = tiny_odd(x)
+    if "kind" in t0 {
+        return t0
+    }
     let one = one_range(working() + 4)
     let rest = rsub(one, rmul(x, x))
     if rsign(rest) < 0 {
@@ -1081,9 +1148,10 @@ def floor_of(r, what) {
     let s = ten(r.p)
     let a = r.lo // s
     let b = r.hi // s
-    if known(r) < 0 and r.hi == 0 {
-        # below 0, however little: the floor is at most -1
-        b = -1
+    if hi_open(r) and r.hi % s == 0 {
+        # strictly below a whole number, however little: the floor is
+        # one less (floor(5 - exp(-7000)) = 4, floor(-exp(-7000)) = -1)
+        b = r.hi // s - 1
     }
     if a == b {
         return sci.exact(a, 1)
@@ -1323,6 +1391,10 @@ def shows_exactly(n, d) {
     let places = twos
     if fives > places {
         places = fives
+    }
+    if places > 3000 {
+        # more decimal places than 12 digits could show (2^-10000)
+        return false
     }
     let m = abs(n) * pow(2, places - twos) * pow(5, places - fives)
     while m % 10 == 0 {
@@ -1635,6 +1707,26 @@ def eval_node(tree, options) {
     let b = right.v
     let v = {}
     if tree.op == "^" {
+        if not is_range(a) and not is_range(b) and b.den == 1 and abs(b.num) > 4096 and a.num != 0 and power_fits(abs(a.num), abs(b.num), 1) and power_fits(a.den, abs(b.num), 1) {
+            # a whole power past the engine's 4,096 that still fits 4,000
+            # digits, worked exactly here (2^-10000 stays exact)
+            let n = abs(b.num)
+            let top = pow(abs(a.num), n)
+            let bottom = pow(a.den, n)
+            if a.num < 0 and n % 2 == 1 {
+                top = 0 - top
+            }
+            if b.num < 0 {
+                let held = top
+                top = bottom
+                bottom = held
+                if bottom < 0 {
+                    top = 0 - top
+                    bottom = 0 - bottom
+                }
+            }
+            return result_of(tree, sci.exact(top, bottom), label, stepped)
+        }
         if not is_range(a) and not is_range(b) and exact_fits_power(a, b) {
             let out = {kind: "float"}
             try {
@@ -1653,16 +1745,28 @@ def eval_node(tree, options) {
         return result_of(tree, power_range(a, b), label, stepped)
     }
     if not is_range(a) and not is_range(b) {
-        if tree.op == "+" {
-            v = sci.add(a, b)
-        } else if tree.op == "-" {
-            v = sci.sub(a, b)
-        } else if tree.op == "*" {
-            v = sci.mul(a, b)
-        } else {
-            v = sci.divide(a, b)
+        # exact when the fraction fits 4,000 digits; past that (1e-3000 -
+        # 2^-10000 needs a 6,000-digit denominator) worked as a range below
+        let fits = {yes: true}
+        try {
+            if tree.op == "+" {
+                v = sci.add(a, b)
+            } else if tree.op == "-" {
+                v = sci.sub(a, b)
+            } else if tree.op == "*" {
+                v = sci.mul(a, b)
+            } else {
+                v = sci.divide(a, b)
+            }
+        } catch problem {
+            if not ("too many digits" in str(problem)) {
+                throw(str(problem))
+            }
+            fits["yes"] = false
         }
-        return result_of(tree, v, label, stepped)
+        if fits.yes {
+            return result_of(tree, v, label, stepped)
+        }
     }
     let p = working()
     let x = as_range(a, p)

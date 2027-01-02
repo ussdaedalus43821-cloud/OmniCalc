@@ -1,5 +1,5 @@
 # module: proved
-# expect: 29
+# expect: 31
 #
 # The Math screen's proved calculator (src/math/proved.nova): every shown
 # digit of an irrational answer certified, against a 60-digit reference
@@ -75,5 +75,8 @@ t.check("tanh just below 2303 and the 0 note for values within 10^-640 of 0", [s
 
 # ---- Genesis, PR 24 fourth round
 t.check("tiny exact values in other functions, and floors of values near 10^600", [shown("cos(10^-3999)"), shown("cosh(10^-3999)"), shown("exp(10^-3999)"), shown("ln(10^-3999)"), shown("log10(10^-3999)"), shown("ln(3/10^3999)"), shown("sin(10^-3999)"), shown("floor(10^600 * pi) - floor(10^600 * pi)")], ["1", "1", "1", "-9208.03778688", "-3999", "-9206.93917459", "0", "0"])
+
+t.check("ceil and floor keep the tiny part's side through other operations", [shown("ceil(sqrt(2^-10000))"), shown("ceil(root(2^-10000, 3))"), shown("ceil(ln(1 + 2^-10000))"), shown("ceil(asin(2^-10000))"), shown("floor((-2^-10000)^3)"), shown("floor(2^-10000 - 2*2^-10000)"), shown("ceil(1e-3000 - 2^-10000)"), shown("floor(1 - 2^-10000)"), shown("ceil(exp(-7000) + 5)"), shown("floor(5 - exp(-7000))")], ["1", "1", "1", "1", "-1", "-1", "1", "0", "6", "4"])
+t.check("whole powers past 4,096 stay exact while they fit", [shown("2^-10000"), pr.evaluate("2^-10000", {angle: "rad"}).exact_text != ""], ["5.01237274921e-3011", true])
 
 t.finish()

@@ -154,16 +154,73 @@ def vadd(a, b) {
     if sign_of(a) == sign_of(b) {
         same = sign_of(a)
     }
-    return with_sign(wrap(pw.add(a, b, places())), same)
+    let r = with_sign(wrap(pw.add(a, b, places())), same)
+    # a term known above 0 keeps the sum strictly above the other's lower
+    # end (5 + exp(-7000) is above 5, however little), and below 0 below
+    # its upper end
+    for pair in [[a, b], [b, a]] {
+        let t = pair[0]
+        let other = pair[1]
+        if sign_of(t) > 0 {
+            let floor_end = at_e(other.lo, other.e, r.e, false)
+            if floor_end > r.lo {
+                r["lo"] = floor_end
+            }
+            r["ls"] = true
+        }
+        if sign_of(t) < 0 {
+            let ceil_end = at_e(other.hi, other.e, r.e, true)
+            if ceil_end < r.hi {
+                r["hi"] = ceil_end
+            }
+            r["hs"] = true
+        }
+    }
+    if lo_open(a) or lo_open(b) {
+        r["ls"] = true
+    }
+    if hi_open(a) or hi_open(b) {
+        r["hs"] = true
+    }
+    return r
+}
+# n 10^e written at exponent e2, rounded down (or up).
+def at_e(n, e, e2, up) {
+    if e >= e2 {
+        return n * ten(e - e2)
+    }
+    if up {
+        return ceil_div(n, ten(e2 - e))
+    }
+    return n // ten(e2 - e)
+}
+def lo_open(v) {
+    if "ls" in v and v.ls {
+        return true
+    }
+    return sign_of(v) > 0 and v.lo <= 0
+}
+def hi_open(v) {
+    if "hs" in v and v.hs {
+        return true
+    }
+    return sign_of(v) < 0 and v.hi >= 0
 }
 def vsub(a, b) {
-    return wrap(pw.sub(a, b, places()))
+    return vadd(a, vneg(b))
 }
 def vmul(a, b) {
     return with_sign(wrap(pw.mul(a, b, places())), sign_of(a) * sign_of(b))
 }
 def vneg(a) {
-    return with_sign(wrap(pw.negated(a)), 0 - sign_of(a))
+    let r = with_sign(wrap(pw.negated(a)), 0 - sign_of(a))
+    if hi_open(a) {
+        r["ls"] = true
+    }
+    if lo_open(a) {
+        r["hs"] = true
+    }
+    return r
 }
 def vdiv(a, b) {
     if pw.sign(b) == 0 {
@@ -387,6 +444,17 @@ def ln1p_small(a, b, s_) {
 
 # ln of an exact x = a / b > 0, a != b.
 def ln_at(a, b) {
+    let p_ = places() + 8
+    if size(b) - size(abs(a - b)) > p_ + 1 {
+        # a / b = 1 + u with |u| < 10^-P: ln(1 + u) is u times a factor
+        # within 10^-P of 1, on u's side of 0
+        let sg = 1
+        if a < b {
+            sg = -1
+        }
+        let factor = {kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}
+        return with_sign(vmul(iv(q(a - b, b)), factor), sg)
+    }
     # near 1, ln(1 + u) straight from its series, at enough places that the
     # small answer keeps its significant digits
     let near = abs(a - b)
@@ -551,7 +619,27 @@ def atan_euler(a, b, s_) {
     return [lo, hi + 3]
 }
 
+# f(x) = x (1 + O(x^2)) for a tiny x (asin, atan): x times a factor
+# within 10^-P of 1, on x's side of 0. {} when x isn't that small.
+def tiny_odd(x) {
+    let big_end = abs(x.lo)
+    if abs(x.hi) > big_end {
+        big_end = abs(x.hi)
+    }
+    let p_ = places() + 8
+    if big_end == 0 or size(big_end) + x.e > 0 - (p_ // 2 + 2) {
+        return {}
+    }
+    return with_sign(vmul(x, {kind: "iv", lo: ten(p_) - 1, hi: ten(p_) + 1, e: 0 - p_}), sign_of(x))
+}
+
 def atan_at(a, b) {
+    if size(b) - size(abs(a)) > places() // 2 + 8 {
+        let t0 = tiny_odd(iv(q(a, b)))
+        if "kind" in t0 {
+            return t0
+        }
+    }
     if a < 0 {
         return vneg(atan_at(0 - a, b))
     }
@@ -581,6 +669,10 @@ def atan_at(a, b) {
 }
 
 def atan_iv(x) {
+    let t0 = tiny_odd(x)
+    if "kind" in t0 {
+        return t0
+    }
     let e_ = ends(x)
     return hull(atan_at(e_[0], e_[2]), atan_at(e_[1], e_[2]))
 }
@@ -630,6 +722,10 @@ def half_pi() {
 }
 
 def asin_of(x) {
+    let t0 = tiny_odd(x)
+    if "kind" in t0 {
+        return t0
+    }
     let rest = vsub(vint(1), vmul(x, x))
     if vsign(rest) < 0 {
         fail("asin out of range")
@@ -693,7 +789,7 @@ def ln_of(v) {
         if v.n == v.d {
             return vint(0)
         }
-        if size(v.n) > 700 or size(v.d) > 700 {
+        if (size(v.n) > 700 or size(v.d) > 700) and size(v.d) - size(abs(v.n - v.d)) <= places() + 9 {
             # ln(x) = ln(x / 10^k) + k ln 10, with x / 10^k reduced to lowest
             # terms first (10^-3999 is 1 / 1 times 10^-3999)
             let k = size(v.n) - size(v.d)
@@ -936,9 +1032,9 @@ def floor_iv(x, what) {
     }
     let a = e_[0] // e_[2]
     let b = e_[1] // e_[2]
-    if sign_of(x) < 0 and e_[1] == 0 {
-        # below 0, however little: the floor is at most -1
-        b = -1
+    if hi_open(x) and e_[1] % e_[2] == 0 {
+        # strictly below a whole number: the floor is one less
+        b = e_[1] // e_[2] - 1
     }
     if a == b {
         return q(a, 1)
@@ -1131,6 +1227,22 @@ def top_end(b) {
 # 64 by powers.nova, others by exp(y ln |x|); a base that is zero to every
 # digit, to a positive power, is bounded by top^y around 0.
 def power_of(base, ex) {
+    if is_q(base) and is_q(ex) and ex.d == 1 and abs(ex.n) > 4096 and base.n != 0 and power_fits(abs(base.n), abs(ex.n), 1) and power_fits(base.d, abs(ex.n), 1) {
+        # a whole power past 4,096 that still fits 4,000 digits: exact
+        let k = abs(ex.n)
+        let top = pow(abs(base.n), k)
+        let bottom = pow(base.d, k)
+        if base.n < 0 and k % 2 == 1 {
+            top = 0 - top
+        }
+        if ex.n < 0 {
+            if top < 0 {
+                return q(0 - bottom, 0 - top)
+            }
+            return q(bottom, top)
+        }
+        return q(top, bottom)
+    }
     if is_q(base) and is_q(ex) and fits_power(base, ex) {
         let s = {kind: "float"}
         try {
@@ -1333,16 +1445,27 @@ def eval_node(tree, angle) {
     }
     let v = {}
     if is_q(a) and is_q(b) {
-        if tree.op == "+" {
-            v = qadd(a, b)
-        } else if tree.op == "-" {
-            v = qadd(a, qneg(b))
-        } else if tree.op == "*" {
-            v = qmul(a, b)
-        } else {
-            v = qdiv(a, b)
+        # exact while the fraction fits 4,000 digits, else as intervals
+        let fits = {yes: true}
+        try {
+            if tree.op == "+" {
+                v = qadd(a, b)
+            } else if tree.op == "-" {
+                v = qadd(a, qneg(b))
+            } else if tree.op == "*" {
+                v = qmul(a, b)
+            } else {
+                v = qdiv(a, b)
+            }
+        } catch problem {
+            if not ("too many digits" in str(problem)) {
+                throw(str(problem))
+            }
+            fits["yes"] = false
         }
-        return result_of(tree, v, label, stepped)
+        if fits.yes {
+            return result_of(tree, v, label, stepped)
+        }
     }
     if tree.op == "+" {
         v = vadd(iv(a), iv(b))

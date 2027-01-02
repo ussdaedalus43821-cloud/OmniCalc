@@ -135,10 +135,33 @@ def at_scale(v, s) {
     }
     if s > v.s {
         let k = p10(s - v.s)
-        return marked(fix(v.lo * k, v.hi * k, s), known_side(v))
+        return strict(marked(fix(v.lo * k, v.hi * k, s), known_side(v)), above_lo(v), below_hi(v))
     }
     let k = p10(v.s - s)
-    return marked(fix(v.lo // k, up_div(v.hi, k), s), known_side(v))
+    return strict(marked(fix(v.lo // k, up_div(v.hi, k), s), known_side(v)), above_lo(v), below_hi(v))
+}
+# Whether the value is strictly inside an end (exp(-7000) is in (0, one
+# unit], 5 + exp(-7000) in (5, 5 + one unit]).
+def above_lo(v) {
+    if "lo_in" in v and v.lo_in {
+        return true
+    }
+    return known_side(v) > 0 and v.lo <= 0
+}
+def below_hi(v) {
+    if "hi_in" in v and v.hi_in {
+        return true
+    }
+    return known_side(v) < 0 and v.hi >= 0
+}
+def strict(v, lo_in, hi_in) {
+    if lo_in {
+        v["lo_in"] = true
+    }
+    if hi_in {
+        v["hi_in"] = true
+    }
+    return v
 }
 # The side of 0 a fixed-point range is known to be on: from its ends, or
 # carried from where it was made (exp(-10^9) is [0, one unit] and above
@@ -172,10 +195,10 @@ def plus(a, b) {
     if known_side(a) == known_side(b) {
         sd = known_side(a)
     }
-    return marked(fix(x.lo + y.lo, x.hi + y.hi, s), sd)
+    return strict(marked(fix(x.lo + y.lo, x.hi + y.hi, s), sd), above_lo(x) or above_lo(y), below_hi(x) or below_hi(y))
 }
 def minus_of(a) {
-    return marked(fix(0 - a.hi, 0 - a.lo, a.s), 0 - known_side(a))
+    return strict(marked(fix(0 - a.hi, 0 - a.lo, a.s), 0 - known_side(a)), below_hi(a), above_lo(a))
 }
 def less(a, b) {
     return plus(a, minus_of(b))
@@ -335,6 +358,24 @@ def ln_rational(a, b) {
 def ln_near(a, b) {
     if a == b {
         return fix(0, 0, work())
+    }
+    let t0 = work() + 8
+    if digits_of(b) - digits_of(abs(a - b)) > t0 + 1 {
+        # a / b = 1 + u with |u| < 10^-t: ln(1 + u) is u times a factor
+        # within 10^-t of 1, on u's side of 0
+        let sd = 1
+        if a < b {
+            sd = -1
+        }
+        return marked(times(as_fix(rat(a - b, b)), fix(p10(t0) - 1, p10(t0) + 1, t0)), sd)
+    }
+    if digits_of(a) + digits_of(b) > 1500 and digits_of(a) - digits_of(b) < 3 and digits_of(b) - digits_of(a) < 3 {
+        # long digits on both sides: ln is increasing, so ln of the bounds
+        # a / b lies between at a shorter scale
+        let t = work() + 30
+        let low = a * p10(t) // b
+        let high = up_div(a * p10(t), b)
+        return joined(ln_near(low, p10(t)), ln_near(high, p10(t)))
     }
     # places for the result: more when a / b is near 1 (a small answer)
     let s = work()
@@ -518,7 +559,23 @@ def atan_series(a, b, s) {
     return out
 }
 
+# f(x) = x (1 + O(x^2)) for a tiny x (asin, atan): x times a factor
+# within 10^-t of 1, on x's side of 0. {} when x isn't that small.
+def tiny_odd(v) {
+    let t = work() + 8
+    if (v.lo == 0 and v.hi == 0) or magnitude(v) > 0 - (t // 2 + 2) {
+        return {}
+    }
+    return marked(times(v, fix(p10(t) - 1, p10(t) + 1, t)), known_side(v))
+}
+
 def atan_rational(a, b) {
+    if digits_of(b) - digits_of(a) > work() // 2 + 8 {
+        let t0 = tiny_odd(as_fix(rat(a, b)))
+        if "kind" in t0 {
+            return t0
+        }
+    }
     if a < 0 {
         return minus_of(atan_rational(0 - a, b))
     }
@@ -541,6 +598,10 @@ def atan_rational(a, b) {
 }
 
 def atan_fix(v) {
+    let t0 = tiny_odd(v)
+    if "kind" in t0 {
+        return t0
+    }
     return joined(atan_rational(v.lo, p10(v.s)), atan_rational(v.hi, p10(v.s)))
 }
 
@@ -600,6 +661,10 @@ def quarter_turn() {
 }
 
 def asin_fix(x) {
+    let t0 = tiny_odd(x)
+    if "kind" in t0 {
+        return t0
+    }
     let rest = less(whole(1), times(x, x))
     if side(rest) < 0 {
         fail("asin out of range")
@@ -860,9 +925,9 @@ def floor_fix(v, what) {
     }
     let a = v.lo // p10(v.s)
     let b = v.hi // p10(v.s)
-    if known_side(v) < 0 and v.hi == 0 {
-        # below 0, however little: the floor is at most -1
-        b = -1
+    if below_hi(v) and v.hi % p10(v.s) == 0 {
+        # strictly below a whole number: the floor is one less
+        b = v.hi // p10(v.s) - 1
     }
     if a == b {
         return rat(a, 1)
@@ -1044,6 +1109,22 @@ def small_root(v, k) {
 }
 
 def raise(base, ex) {
+    if is_rat(base) and is_rat(ex) and ex.b == 1 and abs(ex.a) > 4096 and base.a != 0 and power_fits(abs(base.a), abs(ex.a), 1) and power_fits(base.b, abs(ex.a), 1) {
+        # a whole power past 4,096 that still fits 4,000 digits: exact
+        let k = abs(ex.a)
+        let top = pow(abs(base.a), k)
+        let bottom = pow(base.b, k)
+        if base.a < 0 and k % 2 == 1 {
+            top = 0 - top
+        }
+        if ex.a < 0 {
+            if top < 0 {
+                return rat(0 - bottom, 0 - top)
+            }
+            return rat(bottom, top)
+        }
+        return rat(top, bottom)
+    }
     if is_rat(base) and is_rat(ex) and fits_power(base, ex) {
         let s = {kind: "float"}
         try {
@@ -1238,19 +1319,30 @@ def node_value(tree, angle) {
     }
     let v = {}
     if is_rat(a) and is_rat(b) {
-        if tree.op == "+" {
-            v = rat(a.a * b.b + b.a * a.b, a.b * b.b)
-        } else if tree.op == "-" {
-            v = rat(a.a * b.b - b.a * a.b, a.b * b.b)
-        } else if tree.op == "*" {
-            v = rat(a.a * b.a, a.b * b.b)
-        } else {
-            if b.a == 0 {
-                fail("division by zero")
-            }
-            v = rat(a.a * b.b, a.b * b.a)
+        if tree.op == "/" and b.a == 0 {
+            fail("division by zero")
         }
-        return result_of(tree, v, label, stepped)
+        # exact while the fraction fits 4,000 digits, else fixed-point
+        let fits = {yes: true}
+        try {
+            if tree.op == "+" {
+                v = rat(a.a * b.b + b.a * a.b, a.b * b.b)
+            } else if tree.op == "-" {
+                v = rat(a.a * b.b - b.a * a.b, a.b * b.b)
+            } else if tree.op == "*" {
+                v = rat(a.a * b.a, a.b * b.b)
+            } else {
+                v = rat(a.a * b.b, a.b * b.a)
+            }
+        } catch problem {
+            if not ("too many digits" in str(problem)) {
+                throw(str(problem))
+            }
+            fits["yes"] = false
+        }
+        if fits.yes {
+            return result_of(tree, v, label, stepped)
+        }
     }
     if tree.op == "+" {
         v = plus(as_fix(a), as_fix(b))
