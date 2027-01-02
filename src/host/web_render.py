@@ -29,14 +29,15 @@ from src.host import app  # noqa: E402
 
 CURRENCY_SYMBOLS = {"USD": "$"}
 
-# The screens that have a page on the website: screen key -> page template
-# in web/pages/ (tools/build_web.py fills it in).
+# The screens that have a page on the website: screen key -> the page's path
+# in the built site. web/calculators.json is the list the site is built from;
+# tests/host/web_host_test.py checks that the two agree.
 PAGES = {
-    "mortgage": "mortgage.html",
-    "auto_loan": "auto-loan.html",
-    "tip": "tip.html",
-    "percentage": "percentage.html",
-    "sales_tax": "sales-tax.html",
+    "mortgage": "mortgage/index.html",
+    "auto_loan": "auto-loan/index.html",
+    "tip": "tip/index.html",
+    "percentage": "percentage/index.html",
+    "sales_tax": "sales-tax/index.html",
 }
 
 
@@ -173,6 +174,9 @@ def render_result(screen_key, result, check=None, inputs=None):
     if check is None:
         return {"answer": render_answer(screen_key, result), "details": render_details(screen_key, result)}
     summary = esc(app.check_summary(check))
+    if check["status"] == "verified" and app.is_refusal(check.get("answer")):
+        mark = "<p class=\"check check-none\">{}</p>".format(summary)
+        return {"answer": "".join([render_answer(screen_key, result), mark]), "details": render_details(screen_key, result)}
     if check["status"] == "verified":
         mark = "<p class=\"check check-ok\"><span aria-hidden=\"true\">&#10003;</span> {}</p>".format(summary)
         return {"answer": "".join([render_answer(screen_key, result), mark]), "details": render_details(screen_key, result)}

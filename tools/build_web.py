@@ -4,9 +4,15 @@
     python3 tools/build_web.py [--out web/dist] [--pyodide local|cdn]
 
 What goes in:
-  - the calculator pages (web_render.PAGES, from web/pages/), each with its
-    form and example answer already filled in by src/host/web_render.py on
-    this machine's CPython, plus web/pages/index.html, web/site.css, the
+  - the site's pages, built from web/calculators.json (every calculator and
+    category) and web/site.json (the site's name and links, in one place):
+    the home page with search, a page per category, a page per calculator at
+    /<slug>/ with its form and example answer already filled in by
+    src/host/web_render.py on this machine's CPython, the "what it
+    guarantees" page, search-index.json, sitemap.xml, and a forwarding page
+    at each calculator's old address (mortgage.html -> mortgage/). The
+    templates are web/pages/*.html with web/pages/partials/ for the head,
+    header and footer every page shares; plus web/site.css, web/site.js, the
     engine test page web/test.html and web/engine/*.js;
   - bundle/: the desktop app's own calculation files, copied byte for byte
     from the repo - src/host/{__init__,app,nova_runtime,web_bridge,web_render}.py, every
@@ -35,10 +41,13 @@ then open http://localhost:8000/ (or /mortgage.html, or the engine test page /te
 
 import argparse
 import hashlib
+import html
 import json
 import os
+import re
 import shutil
 import sys
+from urllib.parse import urlencode
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -52,10 +61,158 @@ HOST_FILES = ["__init__.py", "app.py", "nova_runtime.py", "web_bridge.py", "web_
 NOVA_FILES = ["novalang.py", "tools/nova-typecheck.py", "tools/nova_ast.py", "tools/nova_scope.py"]
 # What pyodide.js loads at startup (Pyodide 0.28).
 PYODIDE_FILES = ["pyodide.js", "pyodide.asm.js", "pyodide.asm.wasm", "python_stdlib.zip", "pyodide-lock.json"]
-PAGE_FILES = ["test.html", "site.css", "engine/engine-core.js", "engine/worker.js", "engine/client.js", "engine/page.js"]
+PAGE_FILES = ["test.html", "site.css", "site.js", "engine/engine-core.js", "engine/worker.js", "engine/client.js", "engine/page.js"]
 FORM_MARK = "<!-- omnicalc:form -->"
 ANSWER_MARK = "<!-- omnicalc:answer -->"
 RESULT_MARK = "<!-- omnicalc:result -->"
+PAGES_DIR = os.path.join(WEB_DIR, "pages")
+CALCULATOR_FIELDS = ["slug", "screen", "category", "name", "title", "description", "blurb", "intro", "keywords"]
+
+
+def load_json(name):
+    with open(os.path.join(WEB_DIR, name), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def site_settings():
+    return load_json("site.json")
+
+
+def catalog():
+    """web/calculators.json, checked: every calculator names a real screen
+    and category, with a unique address."""
+    data = load_json("calculators.json")
+    slugs = [category["slug"] for category in data["categories"]]
+    if len(set(slugs)) != len(slugs):
+        raise SystemExit("calculators.json: a category slug is used twice")
+    seen = set(slugs) | {"category", "guarantees", "engine", "bundle", "pyodide"}
+    for calculator in data["calculators"]:
+        missing = [field for field in CALCULATOR_FIELDS if field not in calculator]
+        if missing:
+            raise SystemExit("calculators.json: {} is missing {}".format(calculator.get("slug"), ", ".join(missing)))
+        if calculator["slug"] in seen:
+            raise SystemExit("calculators.json: the address /{}/ is used twice".format(calculator["slug"]))
+        seen.add(calculator["slug"])
+        if calculator["category"] not in slugs:
+            raise SystemExit("calculators.json: {} has an unknown category {}".format(calculator["slug"], calculator["category"]))
+        if calculator["screen"] not in app.SCREENS_BY_KEY:
+            raise SystemExit("calculators.json: {} uses an unknown screen {}".format(calculator["slug"], calculator["screen"]))
+    return data
+
+
+def calculator_pages():
+    """screen key -> built page path, as web_render.PAGES must list them."""
+    return {calculator["screen"]: calculator["slug"] + "/index.html" for calculator in catalog()["calculators"]}
+
+
+def esc(text):
+    return html.escape(str(text), quote=True)
+
+
+def partial(name):
+    with open(os.path.join(PAGES_DIR, "partials", name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def fill(template, values):
+    """The shared head, header and footer, then every {{name}}, escaped."""
+    for mark, name in (("<!-- omnicalc:head -->", "head.html"), ("<!-- omnicalc:header -->", "header.html"),
+                       ("<!-- omnicalc:footer -->", "footer.html")):
+        template = template.replace(mark, partial(name).rstrip("\n"))
+    for key, value in values.items():
+        template = template.replace("{{" + key + "}}", esc(value))
+    if "{{" in template:
+        start = template.index("{{")
+        raise SystemExit("a page has an unfilled {}".format(template[start:template.index("}}", start) + 2]))
+    return template
+
+
+def base_values(root):
+    site = site_settings()
+    return {"root": root, "brand": site["name"], "brand_initial": site["name"][:1], "tagline": site["tagline"],
+            "home_title": site["home_title"], "home_intro": site["home_intro"],
+            "suggest_url": site["suggest_url"] + "?" + urlencode({
+                "title": "Calculator suggestion: ",
+                "body": "Which calculator would you like to see, and what would you use it for?\n\n"
+                        "(Nothing is sent until you submit this issue.)"})}
+
+
+def read_template(name):
+    with open(os.path.join(PAGES_DIR, name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def tile(calculator, root):
+    return "<li><a class=\"tile\" href=\"{}{}/\"><strong>{}</strong><span>{}</span></a></li>".format(
+        esc(root), esc(calculator["slug"]), esc(calculator["name"]), esc(calculator["blurb"]))
+
+
+def render_home(data, root=""):
+    names = {category["slug"]: category["name"] for category in data["categories"]}
+    popular = [calculator for calculator in data["calculators"] if calculator.get("popular")]
+    tiles = "".join(tile(calculator, root) for calculator in popular)
+    categories = []
+    for category in data["categories"]:
+        count = len([calculator for calculator in data["calculators"] if calculator["category"] == category["slug"]])
+        note = "<span class=\"count\">{} calculator{}</span>".format(count, "" if count == 1 else "s") if count else \
+            "<span class=\"count soon\">Coming soon</span>"
+        categories.append("<li><a class=\"tile\" href=\"{}category/{}/\"><strong>{}</strong><span>{}</span>{}</a></li>".format(
+            esc(root), esc(category["slug"]), esc(names[category["slug"]]), esc(category["blurb"]), note))
+    page = fill(read_template("index.html"), base_values(root))
+    page = page.replace("<!-- omnicalc:popular -->", "<ul class=\"tiles\">{}</ul>".format(tiles))
+    return page.replace("<!-- omnicalc:categories -->", "<ul class=\"tiles\">{}</ul>".format("".join(categories)))
+
+
+def render_category(data, category):
+    root = "../../"
+    members = [calculator for calculator in data["calculators"] if calculator["category"] == category["slug"]]
+    values = dict(base_values(root), category_name=category["name"], category_lower=category["name"].lower(),
+                  category_blurb=category["blurb"], category_blurb_lower=category["blurb"].lower())
+    page = fill(read_template("category.html"), values)
+    if members:
+        listing = "<ul class=\"tiles\">{}</ul>".format("".join(tile(calculator, root) for calculator in members))
+    else:
+        listing = "<p class=\"soon-note\">These calculators are on the way. Search finds everything that's ready now.</p>"
+    return page.replace("<!-- omnicalc:list -->", listing)
+
+
+def render_text_page(name):
+    return fill(read_template(name), base_values("../"))
+
+
+def render_forward(target, name):
+    """A page at an old address that forwards to the new one."""
+    return ("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{name}</title>\n"
+            "<meta http-equiv=\"refresh\" content=\"0; url={target}\">\n<link rel=\"canonical\" href=\"{target}\">\n"
+            "</head>\n<body>\n<p>The {name} has moved to <a href=\"{target}\">its new page</a>.</p>\n</body>\n</html>\n").format(
+                name=esc(name.lower()), target=esc(target))
+
+
+def near_spellings(word):
+    """The word with one letter left out, so a search with a letter missing
+    ("morgage") still finds it. Short words are left as they are."""
+    if len(word) < 5:
+        return []
+    return [word[:i] + word[i + 1:] for i in range(len(word))]
+
+
+def search_index(data):
+    names = {category["slug"]: category["name"] for category in data["categories"]}
+    items = []
+    for calculator in data["calculators"]:
+        parts = [calculator["name"], names[calculator["category"]], calculator["blurb"]] + calculator["keywords"]
+        text = " ".join(parts).lower()
+        near = sorted({spelling for word in re.findall(r"[a-z0-9]+", text) for spelling in near_spellings(word)})
+        items.append({"name": calculator["name"], "url": calculator["slug"] + "/", "category": names[calculator["category"]],
+                      "blurb": calculator["blurb"], "text": text, "near": near})
+    return {"items": items}
+
+
+def sitemap(data, base_url):
+    paths = [""] + ["category/{}/".format(category["slug"]) for category in data["categories"]]
+    paths += ["{}/".format(calculator["slug"]) for calculator in data["calculators"]] + ["guarantees/"]
+    rows = "".join("<url><loc>{}{}</loc></url>".format(esc(base_url), esc(path)) for path in paths)
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{}</urlset>\n".format(rows)
 
 
 def pinned_pyodide_version():
@@ -63,12 +220,17 @@ def pinned_pyodide_version():
         return json.load(handle)["devDependencies"]["pyodide"]
 
 
-def render_page(template_path, screen_key):
-    """A calculator page with its form and its example answer filled in, by
+def render_page(screen_key):
+    """A calculator's page with its form and its example answer filled in, by
     the same renderer the browser runs (src/host/web_render.py) on the same
     engine (app.calculate on the desktop's example inputs)."""
-    with open(template_path, encoding="utf-8") as handle:
-        template = handle.read()
+    data = catalog()
+    calculator = next(entry for entry in data["calculators"] if entry["screen"] == screen_key)
+    category = next(entry for entry in data["categories"] if entry["slug"] == calculator["category"])
+    values = dict(base_values("../"), name=calculator["name"], title=calculator["title"], description=calculator["description"],
+                  intro=calculator["intro"], screen=screen_key, category_slug=category["slug"], category_name=category["name"])
+    template = fill(read_template("calculator.html"), values)
+    template_path = "calculator.html ({})".format(calculator["slug"])
     for mark in (FORM_MARK, ANSWER_MARK, RESULT_MARK):
         if template.count(mark) != 1:
             raise SystemExit("{} needs exactly one {}".format(template_path, mark))
@@ -131,10 +293,27 @@ def build(out_dir, pyodide_mode):
 
     for name in PAGE_FILES:
         copy(os.path.join(WEB_DIR, name), os.path.join(out_dir, name))
-    copy(os.path.join(WEB_DIR, "pages", "index.html"), os.path.join(out_dir, "index.html"))
+    data = catalog()
+    if calculator_pages() != web_render.PAGES:
+        raise SystemExit("web/calculators.json and web_render.PAGES list different calculator pages")
+
+    def write(path, text):
+        target = os.path.join(out_dir, path)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    write("index.html", render_home(data))
+    for category in data["categories"]:
+        write("category/{}/index.html".format(category["slug"]), render_category(data, category))
+    write("guarantees/index.html", render_text_page("guarantees.html"))
     for screen_key, page_name in sorted(web_render.PAGES.items()):
-        with open(os.path.join(out_dir, page_name), "w", encoding="utf-8") as handle:
-            handle.write(render_page(os.path.join(WEB_DIR, "pages", page_name), screen_key))
+        write(page_name, render_page(screen_key))
+    for calculator in data["calculators"]:
+        if calculator.get("old"):
+            write(calculator["old"], render_forward(calculator["slug"] + "/", calculator["name"]))
+    write("search-index.json", json.dumps(search_index(data), separators=(",", ":")) + "\n")
+    write("sitemap.xml", sitemap(data, site_settings()["base_url"]))
     if pyodide_mode == "local":
         for name in PYODIDE_FILES:
             copy(os.path.join(runtime_dir, name), os.path.join(out_dir, "pyodide", name))

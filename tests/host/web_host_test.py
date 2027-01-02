@@ -34,7 +34,7 @@ from tests.host.bridge_test import is_string_concatenation  # noqa: E402
 from tools import build_web  # noqa: E402
 
 WEB_DIR = os.path.join(REPO_ROOT, "web")
-JS_FILES = ["engine/engine-core.js", "engine/worker.js", "engine/client.js", "engine/page.js"]
+JS_FILES = ["site.js", "engine/engine-core.js", "engine/worker.js", "engine/client.js", "engine/page.js"]
 FORBIDDEN_JS = ["++", "--", "+=", "-=", "*=", "/=", "%=", "-", "*", "/", "%", "`",
                 "Math.", "Number(", "parseInt", "parseFloat", "BigInt(", "toFixed"]
 
@@ -90,14 +90,15 @@ class WebHostTest(unittest.TestCase):
         self.assertIn("&lt;script&gt;<strong>$0.01</strong>&amp;", rendered["answer"])
 
     def test_the_mortgage_page_arrives_with_its_answer(self):
-        page = build_web.render_page(os.path.join(WEB_DIR, "pages", "mortgage.html"), "mortgage")
+        page = build_web.render_page("mortgage")
         self.assertNotIn("omnicalc:", page)
-        self.assertIn("Your monthly payment is <strong>$2,022.62</strong>.", page)
+        self.assertIn("Your monthly payment is <strong>$2,547.62</strong> with property tax and insurance.", page)
+        self.assertIn("Principal and interest are <strong>$2,022.62</strong> of it.", page)
         self.assertIn('value="400,000.00"', page)
         self.assertEqual(page.count("class=\"ad-slot"), 2)
         # On a phone the answer comes before the form, so it's on the first screen.
-        self.assertLess(page.index("Your monthly payment is"), page.index("<form"))
-        self.assertLess(page.index("<form"), page.index("<svg"))
+        self.assertLess(page.index("Your monthly payment is"), page.index("<form class=\"inputs\""))
+        self.assertLess(page.index("<form class=\"inputs\""), page.index("<svg"))
 
     def test_the_js_checker_catches_arithmetic(self):
         self.assertIn("*", strip_js("const x = a * b;"))
@@ -150,20 +151,47 @@ class WebHostTest(unittest.TestCase):
             self.assertRegex(pinned, r"^\d+\.\d+\.\d+$", "pin an exact Pyodide release")
             self.assertEqual(config["pyodide_version"], pinned)
             self.assertEqual(config["pyodide_index_url"], "https://cdn.jsdelivr.net/pyodide/v{}/full/".format(pinned))
-            for name in build_web.PAGE_FILES + ["index.html"] + list(web_render.PAGES.values()):
+            for name in build_web.PAGE_FILES + ["index.html", "search-index.json", "sitemap.xml", "guarantees/index.html"] + list(web_render.PAGES.values()):
                 self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
             self.assertEqual(config["pages"], web_render.PAGES)
+            for category in build_web.catalog()["categories"]:
+                self.assertTrue(os.path.isfile(os.path.join(out, "category", category["slug"], "index.html")), category["slug"])
+            # The old addresses still work: each forwards to the new page.
+            for calculator in build_web.catalog()["calculators"]:
+                with open(os.path.join(out, calculator["old"]), encoding="utf-8") as handle:
+                    self.assertIn('url={}/"'.format(calculator["slug"]), handle.read())
             self.assertTrue(os.path.isfile(os.path.join(out, ".nojekyll")), "GitHub Pages would drop __init__.py without it")
 
     def test_every_page_arrives_with_its_answer_first(self):
+        home = build_web.render_home(build_web.catalog())
         for screen_key, page_name in web_render.PAGES.items():
             with self.subTest(page=page_name):
-                page = build_web.render_page(os.path.join(WEB_DIR, "pages", page_name), screen_key)
+                page = build_web.render_page(screen_key)
                 self.assertNotIn("omnicalc:", page)
+                self.assertNotIn("{{", page)
                 self.assertIn('data-screen="{}"'.format(screen_key), page)
-                self.assertLess(page.index('<section id="answer"'), page.index("<form"))
-                self.assertIn("<strong>", page[page.index('<section id="answer"'):page.index("<form")])
-                self.assertIn('href="{}"'.format(page_name), open(os.path.join(WEB_DIR, "pages", "index.html"), encoding="utf-8").read())
+                self.assertLess(page.index('<section id="answer"'), page.index("<form class=\"inputs\""))
+                self.assertIn("<strong>", page[page.index('<section id="answer"'):page.index("<form class=\"inputs\"")])
+                self.assertIn('href="{}"'.format(page_name.replace("index.html", "")), home)
+
+    def test_the_site_list_and_the_renderer_agree(self):
+        self.assertEqual(build_web.calculator_pages(), web_render.PAGES)
+
+    def test_the_name_is_in_one_place(self):
+        # Every page takes the site's name from web/site.json.
+        name = build_web.site_settings()["name"]
+        for page in [build_web.render_home(build_web.catalog()), build_web.render_page("tip"), build_web.render_text_page("guarantees.html")]:
+            self.assertIn(name, page)
+        for template in os.listdir(os.path.join(WEB_DIR, "pages")):
+            if template.endswith(".html"):
+                with open(os.path.join(WEB_DIR, "pages", template), encoding="utf-8") as handle:
+                    self.assertNotIn(name, handle.read(), template)
+
+    def test_search_finds_everyday_words_and_near_spellings(self):
+        items = build_web.search_index(build_web.catalog())["items"]
+        by_name = {item["name"]: item for item in items}
+        self.assertIn("house payment", by_name["Mortgage calculator"]["text"])
+        self.assertIn("morgage", by_name["Mortgage calculator"]["near"])
 
     def test_a_choice_field_is_a_drop_down(self):
         form = web_render.render_form("percentage")

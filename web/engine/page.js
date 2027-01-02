@@ -23,7 +23,9 @@
   const button = form.querySelector("button[type=submit]");
   // In document order, which is the facade's order (web_render.render_form).
   const fields = Array.from(form.querySelectorAll("[data-order]"));
-  const engine = new OmniCalcEngine("engine/worker.js");
+  // Pages sit in folders (/mortgage/), so the engine is found from the
+  // site's root, which the page names on <html data-root>.
+  const engine = new OmniCalcEngine((document.documentElement.dataset.root || "") + "engine/worker.js");
 
   function showError(text) {
     errorBox.textContent = text;
@@ -33,7 +35,7 @@
   // The page arrives with its example answer already checked at build time;
   // if that check wasn't verified, it's logged here too (this device only).
   if (answerBox.querySelector(".check-majority, .check-failed")) {
-    console.warn("OmniCalc self-check: the example answer on this page did not verify.");
+    console.warn("Self-check: the example answer on this page did not verify.");
   }
 
   engine.start()
@@ -117,7 +119,7 @@
       }
       if (checked.check_status !== "verified") {
         // The self-check's record stays on this device: the console only.
-        console.warn("OmniCalc self-check " + checked.check_status + ": " + checked.check_log);
+        console.warn("Self-check " + checked.check_status + ": " + checked.check_log);
       }
       answerBox.innerHTML = checked.html.answer;
       result.innerHTML = checked.html.details;

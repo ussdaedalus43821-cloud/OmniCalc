@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en" data-root="{{root}}">
+<head>
+<!-- omnicalc:head -->
+<title>{{title}} | {{brand}}</title>
+<meta name="description" content="{{description}}">
+</head>
+<body>
+<!-- omnicalc:header -->
+<main id="main" class="calculator">
+<p class="breadcrumb"><a href="{{root}}index.html">Home</a> &rsaquo; <a href="{{root}}category/{{category_slug}}/">{{category_name}}</a></p>
+<h1>{{name}}</h1>
+<div class="layout">
+<section id="answer" class="answer" aria-live="polite"><!-- omnicalc:answer --></section>
+<form class="inputs" data-screen="{{screen}}">
+<!-- omnicalc:form -->
+<button type="submit">Calculate</button>
+<p class="engine-status" role="status">Loading the exact-math engine...</p>
+<p class="error" role="alert" hidden></p>
+</form>
+<div class="results">
+<div id="result"><!-- omnicalc:result --></div>
+<aside class="ad-slot" aria-label="Advertisement"><span>Advertisement</span></aside>
+</div>
+</div>
+<p class="intro">{{intro}}</p>
+</main>
+<aside class="ad-slot ad-bottom" aria-label="Advertisement"><span>Advertisement</span></aside>
+<!-- omnicalc:footer -->
+<script src="{{root}}engine/client.js"></script>
+<script src="{{root}}engine/page.js"></script>
+</body>
+</html>

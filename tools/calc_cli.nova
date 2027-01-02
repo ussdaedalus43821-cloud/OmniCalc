@@ -4,7 +4,7 @@
 # of its own.
 #
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova amortization 200000.00 6.5 360 0
-#   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova mortgage 400000 80000 6.5 30 0
+#   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova mortgage 400000 80000 6.5 30 0 4800 1500
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova savings fv 10000 500 7 30 ""
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova refinance 200000 6.5 360 1264.14 5.0 360 6000
 #   python3 vendor/Nova_Lang/novalang.py tools/calc_cli.nova debt_payoff '[["Card","6000","24.99","150"]]' 700 avalanche
@@ -32,8 +32,8 @@ let screen = given[0]
 let inputs = given[1:]
 if screen == "amortization" and len(inputs) == 4 {
     print(json.dumps(amortization.calculate(inputs[0], inputs[1], inputs[2], inputs[3])))
-} else if screen == "mortgage" and len(inputs) == 5 {
-    print(json.dumps(mortgage.calculate(inputs[0], inputs[1], inputs[2], inputs[3], inputs[4])))
+} else if screen == "mortgage" and len(inputs) == 7 {
+    print(json.dumps(mortgage.calculate(inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5], inputs[6])))
 } else if screen == "auto_loan" and len(inputs) == 6 {
     print(json.dumps(auto_loan.calculate(inputs[0], inputs[1], inputs[2], inputs[3], inputs[4], inputs[5])))
 } else if screen == "tip" and len(inputs) == 3 {

@@ -84,13 +84,18 @@ SCREENS = [
             ("rate", "Interest rate (%)", "6.5"),
             ("years", "Loan term (years)", "30"),
             ("extra", "Extra payment per month", "0.00"),
+            ("tax", "Property tax per year (optional)", "4,800.00"),
+            ("insurance", "Home insurance per year (optional)", "1,500.00"),
         ],
         "summary": [
             ("answer_payment", "Monthly payment", "phrase"),
+            ("answer_breakdown", "Principal and interest", "phrase"),
             ("answer_interest", "Interest", "phrase"),
             ("answer_saving", "Extra payments", "phrase"),
             ("loan_amount", "Loan amount", "money"),
-            ("total_paid", "Total paid", "money"),
+            ("tax_month", "Property tax per month", "money"),
+            ("insurance_month", "Insurance per month", "money"),
+            ("total_paid", "Total paid (principal and interest)", "money"),
         ],
     },
     {
@@ -297,7 +302,9 @@ def load_engine(screen_key, fresh=False):
 # (key, label, kind), kinds as in SCREENS plus "months" and "money_list".
 SELF_CHECK_FACADE = os.path.join("src", "check", "self_check.nova")
 SELF_CHECK_FIELDS = {
-    "mortgage": [("payment", "Monthly payment", "money"), ("interest", "Total interest", "money"),
+    "mortgage": [("total_month", "Monthly payment with tax and insurance", "money"), ("payment", "Principal and interest", "money"),
+                 ("tax_month", "Property tax per month", "money"), ("insurance_month", "Insurance per month", "money"),
+                 ("interest", "Total interest", "money"),
                  ("months", "Paid off in", "months"), ("saved_interest", "Interest saved by extra payments", "money"),
                  ("saved_months", "Paid off sooner by", "months")],
     "auto_loan": [("payment", "Monthly payment", "money"), ("tax", "Sales tax", "money"),
@@ -381,9 +388,17 @@ def percent_text(hundredths):
     return format_minor(hundredths, 2) + "%"
 
 
+def is_refusal(answer):
+    """True when the checked answer is an error (the Math screen's "error:"
+    result), which all three methods can agree on without any number."""
+    return isinstance(answer, dict) and answer.get("result") == "error"
+
+
 def check_summary(check):
     """One plain sentence on how the self-check came out."""
     if check["status"] == "verified":
+        if is_refusal(check.get("answer")):
+            return "Checked three independent ways: none of the three can give a proved answer, so no number is shown."
         return "Checked three independent ways: all three agree."
     if check["status"] == "majority":
         return ("Two of three independent checks agree on this answer; the third, {}, got a different result. "
@@ -404,7 +419,7 @@ def report_url(screen_key, inputs, check):
     lines.extend(["", "Results of the three methods:"])
     for name, method in zip(check.get("method_names", []), check.get("methods", [])):
         lines.append("- {}: {}".format(name, json.dumps(method, sort_keys=True)))
-    lines.extend(["", "(Filled in by OmniCalc's self-check. Nothing was sent until you submitted this issue.)"])
+    lines.extend(["", "(Filled in by the calculator's self-check. Nothing was sent until you submitted this issue.)"])
     title = "Self-check {}: {}".format(check["status"], screen["title"])
     return "{}?{}".format(REPORT_URL, urlencode({"title": title, "body": "\n".join(lines)}))
 
@@ -686,6 +701,10 @@ def build_tab(notebook, screen, debug, tk, ttk, filedialog):
         if check["status"] == "majority" and check["outvoted"] == 1:
             text = text + " " + "; ".join("{}: {}".format(label, value) for label, value in check_lines(screen["key"], check["answer"], 2))
         if check["status"] == "verified":
+            if is_refusal(check.get("answer")):
+                # agreeing on an error is no checkmark
+                check_label.config(text=text, foreground="")
+                return
             check_label.config(text="\u2713 " + text, foreground="#1e7d32")
             return
         logged = log_self_check(screen["key"], typed, check)

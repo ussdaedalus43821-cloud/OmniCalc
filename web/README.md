@@ -52,8 +52,13 @@ check on every pull request ("Browser engine parity").
   fingerprints, loads them into Pyodide and calls the desktop's `app.calculate`.
 - `engine/worker.js`: runs the engine in the background so the page never freezes.
 - `engine/client.js`: what a page uses to talk to the worker.
-- `pages/`: the calculator page templates and the home page.
-- `site.css`: the site's styles (phone first).
+- `site.json`: the site's name (DaedCalc), tagline and links. Change the name only here.
+- `calculators.json`: every category and calculator. The home page,
+  category pages, search and sitemap are built from it.
+- `pages/`: the shared calculator page template, the home,
+  category and guarantees pages, and `partials/` (head, header, footer).
+- `site.css`: the site's styles (phone first, light and dark mode).
+- `site.js`: the light and dark switch and the search box.
 - `engine/page.js`: a calculator page's controller.
 - `test.html`: the engine test page.
 - `package.json`, `package-lock.json`: the exact Pyodide release.

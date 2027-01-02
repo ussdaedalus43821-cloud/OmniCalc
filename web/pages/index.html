@@ -1,25 +1,27 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-root="{{root}}">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OmniCalc: free calculators with exact math</title>
-<meta name="description" content="Free calculators that work everything out exactly, to the cent.">
-<link rel="stylesheet" href="site.css">
+<!-- omnicalc:head -->
+<title>{{brand}}: {{home_title}}</title>
+<meta name="description" content="{{home_intro}}">
 </head>
 <body>
-<header class="site-header"><a class="brand" href="index.html">OmniCalc</a><span class="tagline">Exact math, to the cent</span></header>
-<main class="calculator">
-<h1>Free calculators with exact math</h1>
-<p class="intro">OmniCalc works money out in whole cents with one rounding rule, so every answer adds up exactly. The math runs on your own device.</p>
-<ul class="catalog">
-<li><a href="mortgage.html">Mortgage calculator</a><span>Monthly payment, interest, payoff time and extra payments</span></li>
-<li><a href="auto-loan.html">Auto loan calculator</a><span>Car payment with sales tax, trade-in and total cost</span></li>
-<li><a href="tip.html">Tip calculator</a><span>Tip, total and an even split to the cent</span></li>
-<li><a href="percentage.html">Percentage calculator</a><span>Percent of, what percent, and percent change</span></li>
-<li><a href="sales-tax.html">Sales tax calculator</a><span>Tax and total price</span></li>
-</ul>
+<!-- omnicalc:header -->
+<main id="main" class="page">
+<section class="hero">
+<h1>{{home_title}}</h1>
+<p class="lead">{{home_intro}}</p>
+<form class="search hero-search" role="search" action="{{root}}index.html" data-root="{{root}}">
+<label class="skip" for="home-search">Search calculators</label>
+<input id="home-search" type="search" name="q" placeholder="What do you want to work out? Try &ldquo;car payment&rdquo;" autocomplete="off" aria-controls="home-search-results" aria-expanded="false">
+<ul id="home-search-results" class="search-results" role="listbox" hidden></ul>
+</form>
+</section>
+<h2>Most used</h2>
+<!-- omnicalc:popular -->
+<h2>Browse by category</h2>
+<!-- omnicalc:categories -->
 </main>
-<footer class="site-footer"><p><a href="test.html">Engine test page</a></p></footer>
+<!-- omnicalc:footer -->
 </body>
 </html>

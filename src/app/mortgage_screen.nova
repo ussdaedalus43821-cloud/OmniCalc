@@ -3,9 +3,11 @@
 # src/host/web_bridge.py). Same contract as amortization_screen.nova: the
 # input boxes AS TYPED (strings) in; integers, scales and strings out.
 #
-# Loan amount = home price - down payment. The monthly payment is principal
-# and interest only (no property tax, insurance or PMI yet), from the same
-# TVM closed form and amortization schedule the amortization screen uses.
+# Loan amount = home price - down payment. Principal and interest come from
+# the same TVM closed form and amortization schedule the amortization screen
+# uses. Property tax and home insurance (optional, typed per year) are added
+# to the monthly payment at 1/12 of the yearly amount each, rounded half-up
+# to the cent; they don't change the loan, its interest or its payoff.
 #
 # What it returns beyond the amortization screen's numbers:
 #   - the answer in words, as phrases ({before, amount, after}): the monthly
@@ -31,19 +33,26 @@ let MAX_YEARS = 50
 
 let ASSUMPTIONS = [
     "Loan amount = home price - down payment.",
-    "The monthly payment is principal and interest only: no property tax, insurance or PMI.",
+    "The monthly payment is principal and interest, plus 1/12 of the yearly property tax and of the yearly home insurance you type, each rounded half-up to the cent. PMI and HOA fees aren't included.",
     "Payments are monthly, at the end of each month; monthly rate = annual rate / 12, kept exact.",
     "Payment = the TVM closed form, rounded half-up to the cent.",
     "Interest each month = balance x monthly rate, rounded half-up to the cent; the final payment is adjusted to clear the balance.",
     "Extra payments go straight to principal each month; the savings compare the same loan with no extra payments."
 ]
 
+def blank_zero(text) {
+    if trim(text) == "" {
+        return "0"
+    }
+    return text
+}
+
 # 291 -> "24 years 3 months" (loan_view.duration_text; kept here for callers).
 export def duration_text(months) {
     return view.duration_text(months)
 }
 
-export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
+export def calculate(price_text, down_text, rate_text, years_text, extra_text, tax_text, insurance_text) {
     let price = inputs.limited_amount(price_text, "home price")
     if price.minor == 0 {
         throw("parse: home price must be more than 0")
@@ -64,6 +73,11 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
         extra_typed = "0"
     }
     let extra = inputs.limited_amount(extra_typed, "extra payment per month")
+    let tax_year = inputs.limited_amount(blank_zero(tax_text), "property tax per year")
+    let insurance_year = inputs.limited_amount(blank_zero(insurance_text), "home insurance per year")
+    # 1/12 of each yearly amount, rounded half-up to the cent
+    let tax_month = money.round_half_up(tax_year.minor, MONTHS_PER_YEAR)
+    let insurance_month = money.round_half_up(insurance_year.minor, MONTHS_PER_YEAR)
 
     let principal = money.subtract(price, down)
     let payment = money.negate(tvm.pmt(principal, money.make(0, SCALE, CURRENCY), months, monthly))
@@ -93,6 +107,13 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
         }
     }
 
+    let total_month = payment.minor + tax_month + insurance_month
+    let answer_payment = {before: "Your monthly payment is ", amount: payment.minor, after: "."}
+    let answer_breakdown = {before: "", after: ""}
+    if tax_month + insurance_month > 0 {
+        answer_payment = {before: "Your monthly payment is ", amount: total_month, after: " with property tax and insurance."}
+        answer_breakdown = {before: "Principal and interest are ", amount: payment.minor, after: " of it."}
+    }
     let years_table = view.yearly_rows(table.rows)
     let monthly_rows = []
     for r in table.rows {
@@ -101,11 +122,15 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text) {
     return {
         currency: CURRENCY,
         scale: SCALE,
-        answer_payment: {before: "Your monthly payment is ", amount: payment.minor, after: "."},
+        answer_payment: answer_payment,
+        answer_breakdown: answer_breakdown,
         answer_interest: {before: "You'll pay ", amount: table.total_interest, after: " in interest, and the loan is paid off in " + view.duration_text(table.payoff_period) + "."},
         answer_saving: saving,
         loan_amount: principal.minor,
         payment: payment.minor,
+        tax_month: tax_month,
+        insurance_month: insurance_month,
+        total_month: total_month,
         total_interest: table.total_interest,
         total_paid: table.total_paid,
         payoff_period: table.payoff_period,
