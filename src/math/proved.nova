@@ -652,6 +652,10 @@ def ln_range(r) {
         if r.hi > 0 and not CTX.final {
             undecided("ln near zero")
         }
+        if known(r) > 0 {
+            # above 0 but too small for the places worked (ln(exp(-1600)^2))
+            edge("ln of a value this close to 0")
+        }
         fail("ln of zero or a negative number is not a real number")
     }
     let s = ten(r.p)
@@ -1921,14 +1925,16 @@ def eval_node(tree, options) {
 # both ends show the same text; zero when it holds 0.
 def range_text(r) {
     let s = ten(r.p)
+    # not settled but within 10^-640 of 0: the last level shows 0 with the
+    # note, which is true of it (sin(pi + 10^-660)). A range that holds 0
+    # but reaches past 10^-640 (root(exp(-7000), 15), whose size was lost)
+    # is not: it stays unsettled, and becomes an error
+    let near = abs(r.lo) * ten(640) < s and abs(r.hi) * ten(640) < s
     if rsign(r) == 0 {
-        return {decided: false, zero: true, text: "0"}
+        return {decided: false, zero: near, text: "0"}
     }
     let lo_text = signed_text(r.lo, s)
     let hi_text = signed_text(r.hi, s)
-    # not settled but within 10^-640 of 0: the last level shows 0 with the
-    # note, which is true of it (sin(pi + 10^-660))
-    let near = abs(r.lo) * ten(640) < s and abs(r.hi) * ten(640) < s
     return {decided: lo_text == hi_text, zero: lo_text != hi_text and near, text: lo_text}
 }
 

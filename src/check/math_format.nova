@@ -143,9 +143,9 @@ export def exact_text(n, d) {
 # level shows as 0 with its note when the digits aren't settled, the same
 # rule the calculator uses.
 export def within_zero_note(lo, hi, d) {
-    if lo <= 0 and hi >= 0 {
-        return true
-    }
+    # both ends within 10^-640 of 0, whether or not the range holds 0: a
+    # range that holds 0 but reaches further (a root of a value whose size
+    # was lost) is not zero to 640 places
     let top = abs(lo)
     if abs(hi) > top {
         top = abs(hi)

@@ -1,5 +1,5 @@
 # module: math_check
-# expect: 21
+# expect: 22
 #
 # The Math screen's self-check: the calculator's proved answer against two
 # more proofs with none of its code, each method broken in turn, a shown
@@ -106,6 +106,17 @@ for e in ["sqrt(-exp(-7000))", "floor(sqrt(-exp(-7000)))", "sqrt(exp(-7000) - ex
     }
     append(roots, c.status + " " + shown)
 }
-t.check("an even root needs a value proved 0 or more: else an error in every method, never 0 (Genesis, rounds 6 and 7)", roots, ["verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified 0", "verified 0", "verified 0", "verified error", "verified 0", "verified error", "verified error", "verified error", "verified error", "verified error", "verified 0", "verified 0"])
+t.check("an even root needs a value proved 0 or more: else an error in every method, never 0 (Genesis, rounds 6 and 7)", roots, ["verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified error", "verified 0", "verified 0", "verified error", "verified 0", "verified error", "verified error", "verified error", "verified error", "verified error", "verified 0", "verified error"])
+
+let lost = []
+for e in ["root(exp(-7000), 15)", "root(exp(-7000), 100)", "root(root(-exp(-7000), 3), 5)", "root(exp(-1600)^2, 4)", "(exp(-1600)^2)^(1/4)", "root(exp(-2000)^2, 4)", "root(exp(-5000), 15)", "exp(-7000)", "1 - tanh(1000)"] {
+    let c = run(typed(e, "rad", "", "m", "ft"), [])
+    let shown = c.answer.result
+    if "error" in shown or "can't" in shown {
+        shown = "error"
+    }
+    append(lost, c.status + " " + shown)
+}
+t.check("a root of a value whose size was lost is an error, never 0 with the note (Genesis, round 8)", lost, ["verified error", "verified error", "verified error", "verified 3.66787458418e-348", "verified 3.66787458418e-348", "verified 5.07595889755e-435", "verified 1.71859165606e-145", "verified 0", "verified 0"])
 
 t.finish()

@@ -598,8 +598,12 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     the same way in all three methods; tiny arguments take shortcuts (sin, tan, asin, atan,
     sinh, tanh, ln(1 + u) within a factor 1 ± 10^-w of x or u; cos, cosh, exp within a unit of 1).
   - **The 0 note** (all three methods, the same rule): at 640 places, a value whose digits
-    aren't settled and whose ends are both within 10^-640 of 0 (or hold 0) shows 0 with "zero to
-    at least 640 decimal places". cos near 1 is kept to the usual places in every method, so
+    aren't settled and whose ends are both within 10^-640 of 0 shows 0 with "zero to at least
+    640 decimal places". A range that holds 0 but reaches past 10^-640 is not: a root of a
+    value whose size was lost (root(exp(-7000), 15), the size of exp(-7000) is not kept) goes
+    to the 1,280 retry and then an error, never 0 with the note (Genesis, round 8). ln of a
+    value known above 0 but below the places worked is the same kind of edge, not "zero or
+    negative". cos near 1 is kept to the usual places in every method, so
     1 - cos(10^-650) is such a value everywhere.
   - **Known signs and open ends**: exp's ranges, and the tiny shortcuts above, are marked on
     their side of 0; the mark follows negation, products, quotients and sums of the same sign.
