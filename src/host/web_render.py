@@ -40,6 +40,12 @@ PAGES = {
     "sales_tax": "sales-tax/index.html",
 }
 
+# The project pages (app.PROJECTS): project key -> the page's path, as
+# web/calculators.json "projects" lists them.
+PROJECT_PAGES = {
+    "buy_house": "buy-a-house/index.html",
+}
+
 
 def esc(text):
     return html.escape(str(text), quote=True)
@@ -194,9 +200,14 @@ def render_result(screen_key, result, check=None, inputs=None):
 def render_form(screen_key):
     """The screen's input boxes, with the desktop's example values, in the
     order its facade takes them: a text box per field, or a drop-down for a
-    field with choices. Rows fields aren't on the website yet."""
+    field with choices. Rows fields aren't on the website yet. A project's
+    form is its parts' fields, a shared field once (app.project_fields)."""
     fields = []
-    for index, field in enumerate(app.SCREENS_BY_KEY[screen_key]["fields"]):
+    if screen_key in app.PROJECTS_BY_KEY:
+        form_fields = app.project_fields(screen_key)
+    else:
+        form_fields = app.SCREENS_BY_KEY[screen_key]["fields"]
+    for index, field in enumerate(form_fields):
         options = app.field_options(field)
         label = "<label for=\"f-{key}\">{label}</label>".format(key=esc(field[0]), label=esc(field[1]))
         if "choices" in options:
@@ -215,3 +226,94 @@ def render_form(screen_key):
                     box, esc(field[0]), esc(field[1]))
             fields.append("".join([label, box]))
     return "".join(fields)
+
+
+# ---- project pages: the picture and the linked parts ----
+
+def picture_phrase(value, result):
+    """A shape's title or a legend value: plain text, or {before, amount, after}
+    with the amount as money."""
+    if isinstance(value, dict):
+        return "".join([value["before"], money_text(value["amount"], result), value["after"]])
+    return str(value)
+
+
+def render_picture(picture, result):
+    """The project's picture as inline SVG, then its legend: every number the
+    picture shows, in words. Every coordinate is the picture facade's
+    (src/app/pictures/*.nova, via src/app/picture.nova); this only writes it."""
+    if picture["kind"] != "picture":
+        raise ValueError("unknown picture kind " + picture["kind"])
+    parts = ["<figure class=\"picture\"><svg viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"{}\">".format(
+        picture["width"], picture["height"], esc(picture["title"]))]
+    for shape in picture["shapes"]:
+        kind = shape["kind"]
+        if kind == "rect":
+            parts.append("<rect class=\"{}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"><title>{}</title></rect>".format(
+                esc(shape["class"]), shape["x"], shape["y"], shape["width"], shape["height"], esc(picture_phrase(shape["title"], result))))
+        elif kind == "polygon":
+            points = " ".join("{},{}".format(point[0], point[1]) for point in shape["points"])
+            parts.append("<polygon class=\"{}\" points=\"{}\"><title>{}</title></polygon>".format(
+                esc(shape["class"]), points, esc(picture_phrase(shape["title"], result))))
+        elif kind == "line":
+            parts.append("<line class=\"{}\" x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\"></line>".format(
+                esc(shape["class"]), shape["x1"], shape["y1"], shape["x2"], shape["y2"]))
+        elif kind == "label":
+            if "text" in shape:
+                words = shape["text"]
+            else:
+                words = picture_phrase(shape, result)
+            parts.append("<text class=\"{}\" x=\"{}\" y=\"{}\" text-anchor=\"{}\">{}</text>".format(
+                esc(shape["class"]), shape["x"], shape["y"], esc(shape["anchor"]), esc(words)))
+        else:
+            raise ValueError("unknown picture shape " + kind)
+    items = []
+    for item in picture["legend"]:
+        if "amount" in item:
+            value = money_text(item["amount"], result)
+        else:
+            value = item["text"]
+        items.append("<li><span class=\"key {}\"></span>{}: <strong>{}</strong></li>".format(
+            esc(item["class"]), esc(item["name"]), esc(value)))
+    parts.append("</svg><figcaption><ul class=\"picture-legend\">{}</ul></figcaption></figure>".format("".join(items)))
+    return "".join(parts)
+
+
+def picture_trusted(checks):
+    """The picture is drawn from the parts' own results, so it shows only when
+    none of them was outvoted or failed its check."""
+    for check in checks:
+        if check is None:
+            continue
+        if check["status"] == "failed" or (check["status"] == "majority" and check["outvoted"] == 1):
+            return False
+    return True
+
+
+def render_project(project_key, project, checks=None, pending=False):
+    """A project page's result, as the page fills it in: {answer, details}.
+    The answer is the picture, then each part's answer under its name with its
+    own check badge; the details are each part's details. pending: the parts
+    are shown before their checks finish (render_checking), as on a
+    calculator page. A picture drawn from an outvoted or failed part is left
+    out, with a line saying so."""
+    first = project["parts"][0]["result"]
+    answers = []
+    details = []
+    if checks is not None and not picture_trusted(checks):
+        answers.append("<p class=\"picture-hidden\">The picture is hidden because one of the answers below didn&#x27;t pass its check.</p>")
+    else:
+        answers.append(render_picture(project["picture"], first))
+    for index, part in enumerate(project["parts"]):
+        if pending:
+            rendered = render_checking(part["screen"], part["result"])
+        elif checks is None:
+            rendered = render_result(part["screen"], part["result"])
+        else:
+            rendered = render_result(part["screen"], part["result"], checks[index], part["inputs"])
+        answers.append("<section class=\"part\" data-part=\"{}\"><h2>{}</h2>{}</section>".format(
+            esc(part["screen"]), esc(part["name"]), rendered["answer"]))
+        if rendered["details"]:
+            details.append("<section class=\"part\" data-part=\"{}\"><h2>{} details</h2>{}</section>".format(
+                esc(part["screen"]), esc(part["name"]), rendered["details"]))
+    return {"answer": "".join(answers), "details": "".join(details)}
