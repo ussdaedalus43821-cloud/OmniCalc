@@ -798,13 +798,13 @@ def sqrt_range(r) {
     if known(r) < 0 {
         fail("sqrt of a negative number is not a real number")
     }
-    if r.lo < 0 {
-        if r.hi >= 0 and not CTX.final {
-            undecided("sqrt near zero")
-        }
-        if r.hi < 0 {
-            fail("sqrt of a negative number is not a real number")
-        }
+    if r.hi < 0 {
+        fail("sqrt of a negative number is not a real number")
+    }
+    if r.lo < 0 and known(r) == 0 {
+        # not proved 0 or more: more places, then an error, never a 0 for
+        # what may have no real root (sqrt(root(-exp(-7000), 3)))
+        edge("the sign under sqrt")
     }
     let lo = r.lo
     if lo < 0 {
@@ -1368,8 +1368,13 @@ def power_range(base, exponent) {
         }
         # known below 0, however little: a real power only for a whole
         # exponent or an exact p/q with odd q ((-exp(-7000))^(1/2) has none)
-        if known(b) < 0 and not whole_power and not (exponent.kind == "exact" and exponent.den % 2 == 1) {
+        let odd_root = exponent.kind == "exact" and exponent.den % 2 == 1
+        if known(b) < 0 and not whole_power and not odd_root {
             fail("not a real number")
+        }
+        # a sign not proved: only a whole or odd-root power is real either way
+        if known(b) == 0 and b.lo < 0 and not whole_power and not odd_root {
+            edge("the sign under the power")
         }
         # a base that is zero to these places, to a positive power, is
         # within top^y of zero: bound it (and say 0 if that is all we know)

@@ -609,7 +609,9 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     its negation, marks and all: ceil(abs(-exp(-7000))) = 1), and with none it is [0, the
     larger end], never below 0. A known side counts an open end at 0 ([-u, 0) is below 0). sqrt,
     and any power that isn't whole or an exact p/q with odd q, of a value known below 0 is "not
-    a real number" (sqrt(-exp(-7000))); root(-exp(-7000), 3) stays fine. cos of a nonzero
+    a real number" (sqrt(-exp(-7000))); root(-exp(-7000), 3) stays fine. Such a root of a value
+    not proved 0 or more (an unknown sign: sqrt(root(-exp(-7000), 3)), sqrt(cos(1)^2 + sin(1)^2
+    - 1)) goes to the 1,280 retry, then "the sign under sqrt can't be decided", never a 0. cos of a nonzero
     value under 3 is strictly below 1 (cos(2^-10000) - 1 is below 0). What no mark settles (exp(-6000) -
     exp(-7000), both within 10^-places of 0) goes to the proofs below.
   - **Whole numbers are proved or refused** (Sean, 2027-01-02; the same in all three methods):

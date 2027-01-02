@@ -648,13 +648,12 @@ def sqrt_fix(v) {
     if known_side(v) < 0 {
         fail("sqrt of a negative number")
     }
-    if v.lo < 0 {
-        if v.hi >= 0 and not S.final {
-            undecided("sqrt near zero")
-        }
-        if v.hi < 0 {
-            fail("sqrt of a negative number")
-        }
+    if v.hi < 0 {
+        fail("sqrt of a negative number")
+    }
+    if v.lo < 0 and known_side(v) == 0 {
+        # not proved 0 or more: more places, then an error
+        edge("the sign under sqrt")
     }
     let lo = v.lo
     if lo < 0 {
@@ -1227,8 +1226,13 @@ def raise(base, ex) {
             fail("division by zero")
         }
         # known below 0: a real power only for a whole or odd-root exponent
-        if known_side(b) < 0 and not whole_power and not (is_rat(ex) and ex.b % 2 == 1) {
+        let odd_root = is_rat(ex) and ex.b % 2 == 1
+        if known_side(b) < 0 and not whole_power and not odd_root {
             fail("not a real number")
+        }
+        # a sign not proved: only a whole or odd-root power is real either way
+        if known_side(b) == 0 and b.lo < 0 and not whole_power and not odd_root {
+            edge("the sign under the power")
         }
         if side(as_fix(ex)) <= 0 {
             if not S.final {
