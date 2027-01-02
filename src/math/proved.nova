@@ -257,7 +257,23 @@ def rmul(a, b) {
     let e = extremes([a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi])
     # the products are at scale a.p + b.p
     let s = ten(a.p + b.p - p)
-    return signed(make(e[0] // s, ceil_div(e[1], s), p), known(a) * known(b))
+    return carry_open(signed(make(e[0] // s, ceil_div(e[1], s), p), known(a) * known(b)), a, b)
+}
+
+# Open ends through a product or quotient with a nonzero point (one whose
+# ends meet): kept for a point above 0, swapped for one below.
+def carry_open(out, a, b) {
+    for pair in [[a, b], [b, a]] {
+        let point = pair[0]
+        let other = pair[1]
+        if point.lo == point.hi and point.lo != 0 and not lo_open(point) and not hi_open(point) {
+            if point.lo > 0 {
+                return opened(out, lo_open(other), hi_open(other))
+            }
+            return opened(out, hi_open(other), lo_open(other))
+        }
+    }
+    return out
 }
 
 # 1 when wholly above 0, -1 when wholly below, 0 when it holds 0.
@@ -301,7 +317,15 @@ def rdiv(a, b) {
             append(highs, ceil_div(x * s, y))
         }
     }
-    return signed(make(extremes(lows)[0], extremes(highs)[1], p), known(a) * known(b))
+    let out = signed(make(extremes(lows)[0], extremes(highs)[1], p), known(a) * known(b))
+    # dividing by a nonzero point keeps (or swaps) the other's open ends
+    if b.lo == b.hi and not lo_open(b) and not hi_open(b) {
+        if b.lo > 0 {
+            return opened(out, lo_open(a), hi_open(a))
+        }
+        return opened(out, hi_open(a), lo_open(a))
+    }
+    return out
 }
 
 def rscale_int(r, k) {

@@ -1,5 +1,5 @@
 # module: proved
-# expect: 31
+# expect: 32
 #
 # The Math screen's proved calculator (src/math/proved.nova): every shown
 # digit of an irrational answer certified, against a 60-digit reference
@@ -78,5 +78,7 @@ t.check("tiny exact values in other functions, and floors of values near 10^600"
 
 t.check("ceil and floor keep the tiny part's side through other operations", [shown("ceil(sqrt(2^-10000))"), shown("ceil(root(2^-10000, 3))"), shown("ceil(ln(1 + 2^-10000))"), shown("ceil(asin(2^-10000))"), shown("floor((-2^-10000)^3)"), shown("floor(2^-10000 - 2*2^-10000)"), shown("ceil(1e-3000 - 2^-10000)"), shown("floor(1 - 2^-10000)"), shown("ceil(exp(-7000) + 5)"), shown("floor(5 - exp(-7000))")], ["1", "1", "1", "1", "-1", "-1", "1", "0", "6", "4"])
 t.check("whole powers past 4,096 stay exact while they fit", [shown("2^-10000"), pr.evaluate("2^-10000", {angle: "rad"}).exact_text != ""], ["5.01237274921e-3011", true])
+
+t.check("open ends through a product or quotient with a number", [shown("ceil((exp(-7000) + 5) * 2)"), shown("floor((5 - exp(-7000)) * 3)"), shown("ceil((exp(-7000) + 5) / 5)")], ["11", "14", "2"])
 
 t.finish()

@@ -231,7 +231,22 @@ def times(a, b) {
     }
     let lh = low_high([a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi])
     let k = p10(a.s + b.s - s)
-    return marked(fix(lh[0] // k, up_div(lh[1], k), s), known_side(a) * known_side(b))
+    return open_through(marked(fix(lh[0] // k, up_div(lh[1], k), s), known_side(a) * known_side(b)), a, b)
+}
+# Open ends through a product with a nonzero point (ends that meet): kept
+# for a point above 0, swapped below.
+def open_through(v, a, b) {
+    for pair in [[a, b], [b, a]] {
+        let point = pair[0]
+        let other = pair[1]
+        if point.lo == point.hi and point.lo != 0 and not above_lo(point) and not below_hi(point) {
+            if point.lo > 0 {
+                return strict(v, above_lo(other), below_hi(other))
+            }
+            return strict(v, below_hi(other), above_lo(other))
+        }
+    }
+    return v
 }
 def side(a) {
     if a.lo > 0 {
@@ -270,7 +285,11 @@ def over(a, b) {
             append(highs, up_div(x * k, y))
         }
     }
-    return marked(fix(low_high(lows)[0], low_high(highs)[1], s), known_side(a) * known_side(b))
+    let out = marked(fix(low_high(lows)[0], low_high(highs)[1], s), known_side(a) * known_side(b))
+    if b.lo == b.hi and not above_lo(b) and not below_hi(b) {
+        return open_through(out, a, fix(b.lo, b.hi, 0))
+    }
+    return out
 }
 def whole(k) {
     return fix(k * p10(work()), k * p10(work()), work())

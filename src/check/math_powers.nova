@@ -210,7 +210,31 @@ def vsub(a, b) {
     return vadd(a, vneg(b))
 }
 def vmul(a, b) {
-    return with_sign(wrap(pw.mul(a, b, places())), sign_of(a) * sign_of(b))
+    return keep_open(with_sign(wrap(pw.mul(a, b, places())), sign_of(a) * sign_of(b)), a, b)
+}
+# Open ends through a product with a nonzero point (ends that meet): kept
+# for a point above 0, swapped below.
+def keep_open(r, a, b) {
+    for pair in [[a, b], [b, a]] {
+        let point = pair[0]
+        let other = pair[1]
+        if point.lo == point.hi and point.lo != 0 and not lo_open(point) and not hi_open(point) {
+            let ls = lo_open(other)
+            let hs = hi_open(other)
+            if point.lo < 0 {
+                ls = hi_open(other)
+                hs = lo_open(other)
+            }
+            if ls {
+                r["ls"] = true
+            }
+            if hs {
+                r["hs"] = true
+            }
+            return r
+        }
+    }
+    return r
 }
 def vneg(a) {
     let r = with_sign(wrap(pw.negated(a)), 0 - sign_of(a))
@@ -229,7 +253,11 @@ def vdiv(a, b) {
         }
         undecided("divisor")
     }
-    return with_sign(wrap(pw.mul(a, pw.reciprocal(b, places()), places())), sign_of(a) * sign_of(b))
+    let r = with_sign(wrap(pw.mul(a, pw.reciprocal(b, places()), places())), sign_of(a) * sign_of(b))
+    if b.lo == b.hi and not lo_open(b) and not hi_open(b) {
+        return keep_open(r, a, {kind: "iv", lo: b.lo, hi: b.hi, e: 0})
+    }
+    return r
 }
 def vint(k) {
     return {kind: "iv", lo: k, hi: k, e: 0}
