@@ -34,8 +34,8 @@
   },
   {
    "path": "src/app/mortgage_screen.nova",
-   "sha256": "cd388054da8ef8d8bd0cf5e7d494efda362d44fe029a64387c62bc1099dee1b2",
-   "bytes": 7196
+   "sha256": "cfc3e13734ab6df8294550a3f83325fd25ce90b3d227435f5e9e4a5a4b2cfa13",
+   "bytes": 7263
   },
   {
    "path": "src/app/parse_helpers.nova",
@@ -46,6 +46,16 @@
    "path": "src/app/percentage_screen.nova",
    "sha256": "a9e5a54b7809ba617fed91fc15149f5ad9a93c7663cedccbbe430ddd5025eda5",
    "bytes": 5568
+  },
+  {
+   "path": "src/app/picture.nova",
+   "sha256": "5e90ce9aeb40beb0ba771b06540c04915ccd66e8e70e9c0f3978d29e4678cfb0",
+   "bytes": 5345
+  },
+  {
+   "path": "src/app/pictures/house.nova",
+   "sha256": "3127aeaa156d4f5d7dec27f4fe8ca824f01026cf813224da3525511f131e5ecc",
+   "bytes": 3849
   },
   {
    "path": "src/app/refinance_screen.nova",
@@ -179,8 +189,8 @@
   },
   {
    "path": "src/host/app.py",
-   "sha256": "006937c76f67f60e327ae5d58ee2201bb411744062100aa4e0d4749015be4807",
-   "bytes": 34937
+   "sha256": "e33f7e3b5fc57fdda7d54bd814288c352a1dd8f6b8fcdad43cd564bfca4ed9fd",
+   "bytes": 38272
   },
   {
    "path": "src/host/nova_runtime.py",
@@ -189,13 +199,13 @@
   },
   {
    "path": "src/host/web_bridge.py",
-   "sha256": "ab495efc3be7bf9c20c9dff10d45c7ba4a2e10e8bc998900074ffbb706b5e7b3",
-   "bytes": 6941
+   "sha256": "26cbad1e9e33d20da994aaed9433585f8f5e34a656cad8644c10407fa541d5e0",
+   "bytes": 9546
   },
   {
    "path": "src/host/web_render.py",
-   "sha256": "e9053a3c3eed08e222d979946a911ee9102b07bf2f307e255fb1ec279ca17fe0",
-   "bytes": 11786
+   "sha256": "a93121d6053ee378e1cd162c5811efaa085ec6d37d6cd7bdce958cba2bc7e5af",
+   "bytes": 16956
   },
   {
    "path": "src/math/datetime.nova",

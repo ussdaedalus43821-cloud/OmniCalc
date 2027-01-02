@@ -1,0 +1,74 @@
+# src/app/pictures/house.nova - the "Buy a house" project page's picture.
+#
+# calculate(mortgage) takes the mortgage screen's result
+# (src/app/mortgage_screen.nova) and draws, with src/app/picture.nova:
+#   - the house, its front split from the ground up into the down payment
+#     and the loan, in proportion to the home price;
+#   - beside it, one month's payment as a column: principal and interest,
+#     then property tax, then insurance, in proportion to the monthly total.
+# Every number it shows is also in its legend, in words.
+
+import "../picture.nova" as pic
+
+let WIDTH = 640
+let HEIGHT = 300
+let GROUND = 262
+# the house's front wall and roof
+let WALL_LEFT = 48
+let WALL_WIDTH = 256
+let WALL_HEIGHT = 136
+let ROOF_OVERHANG = 22
+let ROOF_PEAK = 44
+# the monthly payment column
+let COLUMN_LEFT = 424
+let COLUMN_WIDTH = 88
+let COLUMN_HEIGHT = 200
+
+export def calculate(mortgage) {
+    let shapes = []
+    let wall_top = GROUND - WALL_HEIGHT
+    let wall_right = WALL_LEFT + WALL_WIDTH
+    let middle = WALL_LEFT + WALL_WIDTH // 2
+    append(shapes, pic.polygon("pic-roof", [[WALL_LEFT - ROOF_OVERHANG, wall_top], [middle, ROOF_PEAK], [wall_right + ROOF_OVERHANG, wall_top]], {before: "Home price: ", amount: mortgage.home_price, after: ""}))
+    let front = pic.column([
+        {class: "pic-down", title: {before: "Down payment: ", amount: mortgage.down_payment, after: ""}, amount: mortgage.down_payment},
+        {class: "pic-loan", title: {before: "Loan: ", amount: mortgage.loan_amount, after: ""}, amount: mortgage.loan_amount}
+    ], WALL_LEFT, GROUND, WALL_WIDTH, WALL_HEIGHT)
+    for shape in front {
+        append(shapes, shape)
+    }
+    # a door and a window, drawn over the wall
+    append(shapes, pic.rect("pic-door", middle - 20, GROUND - 64, 40, 64, "Door"))
+    append(shapes, pic.rect("pic-window", WALL_LEFT + 28, wall_top + 28, 48, 40, "Window"))
+    append(shapes, pic.rect("pic-window", wall_right - 76, wall_top + 28, 48, 40, "Window"))
+    append(shapes, pic.line("pic-ground", 16, GROUND, WIDTH - 16, GROUND))
+    append(shapes, pic.money_label("pic-caption", middle, GROUND + 26, "middle", "Home price ", mortgage.home_price, ""))
+
+    let month = [{class: "pic-pi", title: {before: "Principal and interest: ", amount: mortgage.payment, after: " a month"}, amount: mortgage.payment}]
+    if mortgage.tax_month > 0 {
+        append(month, {class: "pic-tax", title: {before: "Property tax: ", amount: mortgage.tax_month, after: " a month"}, amount: mortgage.tax_month})
+    }
+    if mortgage.insurance_month > 0 {
+        append(month, {class: "pic-insurance", title: {before: "Insurance: ", amount: mortgage.insurance_month, after: " a month"}, amount: mortgage.insurance_month})
+    }
+    let bars = pic.column(month, COLUMN_LEFT, GROUND, COLUMN_WIDTH, COLUMN_HEIGHT)
+    for shape in bars {
+        append(shapes, shape)
+    }
+    let column_middle = COLUMN_LEFT + COLUMN_WIDTH // 2
+    append(shapes, pic.money_label("pic-total", column_middle, GROUND - COLUMN_HEIGHT - 10, "middle", "", mortgage.total_month, " a month"))
+    append(shapes, pic.text_label("pic-caption", column_middle, GROUND + 26, "middle", "Each month"))
+
+    let legend = [
+        pic.money_item("pic-down", "Down payment", mortgage.down_payment),
+        pic.money_item("pic-loan", "Loan", mortgage.loan_amount),
+        pic.money_item("pic-pi", "Principal and interest a month", mortgage.payment)
+    ]
+    if mortgage.tax_month > 0 {
+        append(legend, pic.money_item("pic-tax", "Property tax a month", mortgage.tax_month))
+    }
+    if mortgage.insurance_month > 0 {
+        append(legend, pic.money_item("pic-insurance", "Insurance a month", mortgage.insurance_month))
+    }
+    return pic.picture("The home price split into down payment and loan, and one month's payment split into its parts", WIDTH, HEIGHT, shapes, legend)
+}
