@@ -605,7 +605,9 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     their side of 0; the mark follows negation, products, quotients and sums of the same sign.
     A sum with a term known above 0 is strictly above the other term's lower end (and below 0,
     below its upper end), so ceil(exp(-7000) + 5) = 6 and floor(5 - exp(-7000)) = 4. floor
-    uses an open upper end that sits on a whole number. What no mark settles (exp(-6000) -
+    uses an open upper end that sits on a whole number. abs keeps a known side (the value or
+    its negation, marks and all: ceil(abs(-exp(-7000))) = 1), and with none it is [0, the
+    larger end], never below 0. What no mark settles (exp(-6000) -
     exp(-7000), both within 10^-places of 0) goes to the proofs below.
   - **Whole numbers are proved or refused** (Sean, 2027-01-02; the same in all three methods):
     1. Exact identities first, on the typed tree, each named in the notes: ln(exp(x)) =
@@ -615,7 +617,8 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
        atan, asin) that no digits settle takes the sign of A - B, worked without adding steps:
        ceil(exp(-6000) - exp(-7000)) = 1.
     3. floor, ceil, round, mod, the whole-number argument of !, gcd, lcm, ncr and npr, and
-       asin at ±1 that 640 places can't settle: once more at 1,280 places (a digits limit
+       asin at ±1 that 640 places can't settle, and digits 640 places can't settle
+       (mod(10^645 pi, 1)): once more at 1,280 places (a digits limit
        there is "can't be decided within the available precision").
     4. Still not settled: an error, "... can't be decided at 1280 decimal places". min and max
        of two values no places tell apart give the range of the smaller (larger) ends, which

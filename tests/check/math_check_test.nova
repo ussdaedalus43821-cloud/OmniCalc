@@ -1,5 +1,5 @@
 # module: math_check
-# expect: 18
+# expect: 20
 #
 # The Math screen's self-check: the calculator's proved answer against two
 # more proofs with none of its code, each method broken in turn, a shown
@@ -83,5 +83,18 @@ for e in ["floor(ln(e^3))", "ceil(exp(-6000) - exp(-7000))", "floor(cos(1)^2 + s
     append(edges, [c.status, c.answer.result])
 }
 t.check("Sean's two regression cases and the 1,280 retry: proved by all three methods", edges, [["verified", "3"], ["verified", "1"], ["verified", "1"], ["verified", "0"]])
+
+let absolute = []
+for e in ["floor(abs(-exp(-7000)))", "ceil(abs(-exp(-7000)))", "floor(-abs(-exp(-7000)))", "ceil(-abs(-exp(-7000)))", "floor(abs(-exp(-9000)))", "floor(abs(exp(-7000) - exp(-6000)))", "ceil(abs(exp(-7000) - exp(-6000)))", "floor(5 - abs(-exp(-7000)))", "ceil(5 + abs(-exp(-7000)))", "round(0.5 + abs(-exp(-7000)))", "round(0.5 - abs(-exp(-7000)))"] {
+    let c = run(typed(e, "rad", "", "m", "ft"), [])
+    append(absolute, c.status + " " + c.answer.result)
+}
+t.check("abs of a tiny value keeps its side in every method (Genesis, round 5)", absolute, ["verified 0", "verified 1", "verified -1", "verified 0", "verified 0", "verified 0", "verified 1", "verified 4", "verified 6", "verified 1", "verified 0"])
+let both = []
+for e in ["ln(2^4096)", "mod(10^645 * pi, 1)"] {
+    let c = run(typed(e, "rad", "", "m", "ft"), [])
+    append(both, c.status + " " + c.answer.result)
+}
+t.check("ln of a long exact number, and digits 640 places can't settle (tried at 1,280): verified", both, ["verified 2839.13085157", "verified 0.178721468441"])
 
 t.finish()

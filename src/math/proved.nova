@@ -51,6 +51,7 @@ def undecided(what) {
 # can't settle: more places, then once more at 1,280, then an error. Never
 # a guessed value (Sean, 2027-01-02).
 let RETRY_PLACES = 1280
+let DIGITS_LEFT = "this answer"
 def edge(what) {
     if not CTX.final {
         undecided(what)
@@ -1217,10 +1218,13 @@ def range_call(name, vals, options) {
         return power_range(vals[0], sci.exact(1, k.num))
     }
     if name == "abs" {
-        if rsign(a) < 0 {
+        # a side known from the ends or carried from where it was made
+        # (-exp(-7000) is below 0): the value itself or its negation, marks
+        # and all, so abs(-exp(-7000)) stays strictly above 0
+        if known(a) < 0 {
             return rneg(a)
         }
-        if rsign(a) > 0 {
+        if known(a) > 0 {
             return a
         }
         let top = abs(a.lo)
@@ -1955,10 +1959,16 @@ def attempt(tree, settings) {
         if "retry:" in message and not CTX.retry {
             return {retry: message[index_after(message, "retry: "):len(message)]}
         }
-        if not ("undecided:" in message) or CTX.final {
+        if not ("undecided:" in message) {
             throw(problem)
         }
-        return {}
+        if not CTX.final {
+            return {}
+        }
+        if not CTX.retry {
+            return {retry: DIGITS_LEFT}
+        }
+        throw(problem)
     }
     let lines = []
     let all_decided = true
@@ -1976,8 +1986,11 @@ def attempt(tree, settings) {
     if all_decided and "text" in value_text(v) {
         return {n: {v: v, lines: lines}}
     }
+    if CTX.final and not CTX.retry {
+        return {retry: DIGITS_LEFT}
+    }
     if CTX.final {
-        fail("this answer can't be proved to 12 digits within 640 decimal places (it is too close to zero or to a rounding edge)")
+        fail(DIGITS_LEFT + " can't be proved to 12 digits within " + str(RETRY_PLACES) + " decimal places (it is too close to zero or to a rounding edge)")
     }
     return {}
 }
@@ -2183,7 +2196,8 @@ export def evaluate(text, options) {
             return finish(outcome.n, LEVELS[i])
         }
         if "retry" in outcome {
-            # once more at 1,280 places, for a whole-number decision
+            # once more at 1,280 places, for a whole-number decision or
+            # digits that 640 places can't settle (mod(10^645 pi, 1))
             CTX["places"] = RETRY_PLACES
             CTX["retry"] = true
             let again = {}
@@ -2202,6 +2216,9 @@ export def evaluate(text, options) {
             CTX["retry"] = false
             if "n" in again {
                 return finish(again.n, RETRY_PLACES)
+            }
+            if outcome.retry == DIGITS_LEFT {
+                fail(DIGITS_LEFT + " can't be proved to 12 digits within " + str(RETRY_PLACES) + " decimal places (it is too close to zero or to a rounding edge)")
             }
             fail(outcome.retry + " can't be decided at " + str(RETRY_PLACES) + " decimal places")
         }

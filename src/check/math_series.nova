@@ -1027,10 +1027,19 @@ def other(name, vals) {
         return raise(vals[0], rat(1, vals[1].a))
     }
     if name == "abs" {
-        if side(x) < 0 {
+        # a known side (from the ends or carried): the value or its
+        # negation, marks and all; else [0, the larger end], never below 0
+        if known_side(x) < 0 {
             return minus_of(x)
         }
-        return x
+        if known_side(x) > 0 {
+            return x
+        }
+        let top = abs(x.lo)
+        if abs(x.hi) > top {
+            top = abs(x.hi)
+        }
+        return fix(0, top, x.s)
     }
     if name == "floor" {
         return floor_fix(x, "floor")
@@ -1445,10 +1454,16 @@ def pass_at(tree, angle) {
         if "retry:" in str(problem) and not S.retry {
             return {retry: true}
         }
-        if not ("undecided:" in str(problem)) or S.final {
+        if not ("undecided:" in str(problem)) {
             throw(problem)
         }
-        return {}
+        if not S.final {
+            return {}
+        }
+        if not S.retry {
+            return {retry: true}
+        }
+        throw(problem)
     }
     let settled = true
     let steps = []
@@ -1463,8 +1478,11 @@ def pass_at(tree, angle) {
     if settled and answer.ok {
         return {value: answer.value, steps: steps, notes: S.notes}
     }
+    if S.final and not S.retry {
+        return {retry: true}
+    }
     if S.final {
-        fail("can't be proved to 12 digits within 640 places")
+        fail("can't be proved to 12 digits within 1280 places")
     }
     return {}
 }

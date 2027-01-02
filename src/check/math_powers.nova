@@ -837,7 +837,9 @@ def ln_of(v) {
             top = top // g
             bottom = bottom // g
             if size(top) > 700 or size(bottom) > 700 {
-                fail("ln of a number with this many digits")
+                # no short form (2^4096): the interval holding it, whose ln
+                # holds ln of the exact value
+                return ln_iv(iv(v))
             }
             let rest = vint(0)
             if top != bottom {
@@ -1165,10 +1167,20 @@ def call_other(name, vals) {
         return power_of(vals[0], q(1, vals[1].n))
     }
     if name == "abs" {
-        if vsign(a) < 0 {
+        # a known side (from the ends or carried): the value or its
+        # negation, marks and all; else [0, the larger end], never below 0
+        if sign_of(a) < 0 {
             return vneg(a)
         }
-        return a
+        if sign_of(a) > 0 {
+            return a
+        }
+        let e_ = ends(a)
+        let top = abs(e_[0])
+        if abs(e_[1]) > top {
+            top = abs(e_[1])
+        }
+        return from_fixed(0, top, size(e_[2]) - 1)
     }
     if name == "floor" {
         return floor_iv(a, "floor")
@@ -1610,10 +1622,16 @@ def pass_at(tree, angle) {
         if "retry:" in str(problem) and not STATE.retry {
             return {retry: true}
         }
-        if not ("undecided:" in str(problem)) or STATE.final {
+        if not ("undecided:" in str(problem)) {
             throw(problem)
         }
-        return {}
+        if not STATE.final {
+            return {}
+        }
+        if not STATE.retry {
+            return {retry: true}
+        }
+        throw(problem)
     }
     let settled = true
     let steps = []
@@ -1628,8 +1646,11 @@ def pass_at(tree, angle) {
     if settled and answer.ok {
         return {value: answer.value, steps: steps, notes: STATE.notes}
     }
+    if STATE.final and not STATE.retry {
+        return {retry: true}
+    }
     if STATE.final {
-        fail("can't be proved to 12 digits within 640 places")
+        fail("can't be proved to 12 digits within 1280 places")
     }
     return {}
 }
