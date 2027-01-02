@@ -23,10 +23,21 @@ let MAX_EXP = 5000
 # above 10^1200 (e^2763): refused, as the calculator refuses it
 let BIG_EXP = 2763
 let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
-let S = {places: 40, final: false, memo: {}, notes: [], steps: []}
+let S = {places: 40, final: false, retry: false, memo: {}, notes: [], steps: [], ids: []}
 
 def fail(message) {
     throw("math3: " + message)
+}
+# A whole-number or domain-edge decision the places can't settle: more
+# places, once more at 1,280, then an error; never a guessed value.
+def edge(what) {
+    if not S.final {
+        undecided(what)
+    }
+    if not S.retry {
+        throw("math3: retry: " + what)
+    }
+    fail(what + " can't be decided at 1280 places")
 }
 def undecided(what) {
     throw("math3: undecided: " + what)
@@ -181,6 +192,12 @@ def known_side(v) {
 def marked(v, sd) {
     if sd != 0 and v.lo <= 0 and v.hi >= 0 {
         v["side"] = sd
+        # the known side bounds the far end at 0
+        if sd > 0 {
+            v["lo"] = 0
+        } else {
+            v["hi"] = 0
+        }
     }
     return v
 }
@@ -689,26 +706,13 @@ def asin_fix(x) {
         fail("asin out of range")
     }
     if side(rest) == 0 {
-        if not S.final {
-            undecided("asin near 1")
-        }
-        edge_note("asin")
-        if x.lo > 0 {
-            return quarter_turn()
-        }
-        return minus_of(quarter_turn())
+        # 1 or -1 to these places: which side can't be told
+        edge("asin")
     }
     return atan_fix(over(x, sqrt_fix(rest)))
 }
 
 # The calculator's exact special values (so both give the same kind).
-def edge_note(name) {
-    let text = name + ": decided at an edge the value matches to at least 640 decimal places, taken as exact"
-    if not (text in S.notes) {
-        append(S.notes, text)
-    }
-}
-
 def ln_of(v) {
     if is_rat(v) {
         if v.a <= 0 {
@@ -951,13 +955,10 @@ def floor_fix(v, what) {
     if a == b {
         return rat(a, 1)
     }
-    if not S.final {
-        undecided("floor")
-    }
-    if b - a >= 2 {
+    if b - a >= 2 and S.final {
         fail("floor whose whole part isn't settled")
     }
-    edge_note(what)
+    edge(what)
     return rat(b, 1)
 }
 
@@ -990,6 +991,8 @@ def whole_value(v, what) {
     if side(less(v, as_fix(f))) != 0 {
         fail("needs whole numbers")
     }
+    # within the places of a whole number is not proof of one
+    edge(what + "'s whole-number argument")
     return f
 }
 
@@ -1051,19 +1054,51 @@ def other(name, vals) {
     }
     if name == "min" or name == "max" {
         let best = vals[0]
-        for v in vals {
+        let tied = false
+        for k = 1 to len(vals) - 1 {
+            let v = vals[k]
             let sgn = side(less(as_fix(v), as_fix(best)))
             if sgn == 0 and not (is_rat(v) and is_rat(best)) {
-                if not S.final {
-                    undecided(name)
-                }
-                edge_note(name)
+                tied = true
             }
             if (name == "min" and sgn < 0) or (name == "max" and sgn > 0) {
                 best = v
             }
         }
-        return best
+        if not tied {
+            return best
+        }
+        # two can't be told apart: the smallest (largest) of the ends, a
+        # proved range for the min (max) all the same
+        let out = as_fix(vals[0])
+        for v in vals {
+            let y = as_fix(v)
+            let sc = out.s
+            if y.s > sc {
+                sc = y.s
+            }
+            let x = at_scale(out, sc)
+            let z = at_scale(y, sc)
+            let lo = x.lo
+            let hi = x.hi
+            if name == "min" {
+                if z.lo < lo {
+                    lo = z.lo
+                }
+                if z.hi < hi {
+                    hi = z.hi
+                }
+            } else {
+                if z.lo > lo {
+                    lo = z.lo
+                }
+                if z.hi > hi {
+                    hi = z.hi
+                }
+            }
+            out = fix(lo, hi, sc)
+        }
+        return out
     }
     let wholes = []
     for v in vals {
@@ -1071,7 +1106,6 @@ def other(name, vals) {
             append(wholes, v)
         } else {
             append(wholes, whole_value(v, name))
-            edge_note(name)
         }
     }
     return sci_call(name, wholes)
@@ -1293,9 +1327,6 @@ def node_value(tree, angle) {
     if kind == "fact" {
         let a = node_value(tree.arg, angle)
         let w = whole_value(a.v, "!")
-        if not is_rat(a.v) {
-            edge_note("!")
-        }
         let out = sci.eval_ast({node: "fact", arg: {node: "num", value: sci.exact(w.a, w.b)}}, {angle: "rad"})
         return result_of(tree, rat(out.num, out.den), a.ref + "!", a.stepped)
     }
@@ -1367,6 +1398,10 @@ def node_value(tree, angle) {
         v = plus(as_fix(a), as_fix(b))
     } else if tree.op == "-" {
         v = less(as_fix(a), as_fix(b))
+        if side(v) == 0 and known_side(v) == 0 {
+            # f(A) - f(B), f strictly increasing: the side of A - B
+            v = marked(v, rising_side(tree, angle))
+        }
     } else if tree.op == "*" {
         # past 10^1200: refused before it is worked (it would overflow)
         if magnitude(as_fix(a)) + magnitude(as_fix(b)) > 1202 {
@@ -1397,39 +1432,224 @@ def reported(v) {
     return {value: {ends: [v.lo, v.hi, d]}, ok: ok}
 }
 
-export def evaluate(tree, angle) {
+def pass_at(tree, angle) {
+    S["notes"] = []
+    for id in S.ids {
+        append(S.notes, id)
+    }
+    S["steps"] = []
+    let out = {}
+    try {
+        out = {n: node_value(tree, angle)}
+    } catch problem {
+        if "retry:" in str(problem) and not S.retry {
+            return {retry: true}
+        }
+        if not ("undecided:" in str(problem)) or S.final {
+            throw(problem)
+        }
+        return {}
+    }
+    let settled = true
+    let steps = []
+    for st in S.steps {
+        let r = reported(st[1])
+        if not r.ok {
+            settled = false
+        }
+        append(steps, [st[0], r.value])
+    }
+    let answer = reported(out.n.v)
+    if settled and answer.ok {
+        return {value: answer.value, steps: steps, notes: S.notes}
+    }
+    if S.final {
+        fail("can't be proved to 12 digits within 640 places")
+    }
+    return {}
+}
+
+export def evaluate(tree0, angle) {
+    S["ids"] = []
+    let tree = identities(tree0, angle, S.ids)
     S["memo"] = {}
+    S["retry"] = false
     for i = 0 to len(LEVELS) - 1 {
         S["places"] = LEVELS[i]
         S["final"] = i == len(LEVELS) - 1
-        S["notes"] = []
-        S["steps"] = []
-        let out = {}
-        try {
-            out = {n: node_value(tree, angle)}
-        } catch problem {
-            if not ("undecided:" in str(problem)) or S.final {
+        let out = pass_at(tree, angle)
+        if "value" in out {
+            return out
+        }
+        if "retry" in out {
+            S["places"] = 1280
+            S["retry"] = true
+            let again = {}
+            try {
+                again = pass_at(tree, angle)
+            } catch problem {
+                S["retry"] = false
+                if "too many digits" in str(problem) {
+                    fail("can't be decided within the available precision")
+                }
+                if "undecided:" in str(problem) {
+                    fail("can't be decided at 1280 places")
+                }
                 throw(problem)
             }
-        }
-        if "n" in out {
-            let settled = true
-            let steps = []
-            for st in S.steps {
-                let r = reported(st[1])
-                if not r.ok {
-                    settled = false
-                }
-                append(steps, [st[0], r.value])
+            S["retry"] = false
+            if "value" in again {
+                return again
             }
-            let answer = reported(out.n.v)
-            if settled and answer.ok {
-                return {value: answer.value, steps: steps, notes: S.notes}
-            }
-            if S.final {
-                fail("can't be proved to 12 digits within 640 places")
-            }
+            fail("can't be decided at 1280 places")
         }
     }
     fail("could not decide")
+}
+
+let RISING = ["exp", "ln", "log10", "log2", "sqrt", "sinh", "tanh", "atan", "asin"]
+
+# The side of A - B for tree = f(A) - f(B) with f strictly increasing, 0
+# when unsettled; worked without adding to the steps.
+def rising_side(tree, angle) {
+    let l = tree.left
+    let r = tree.right
+    if l.node != "call" or r.node != "call" or l.name != r.name or not (l.name in RISING) or len(l.args) != 1 or len(r.args) != 1 {
+        return 0
+    }
+    let kept = []
+    for st in S.steps {
+        append(kept, st)
+    }
+    let a = node_value(l.args[0], angle).v
+    let b = node_value(r.args[0], angle).v
+    S["steps"] = kept
+    if is_rat(a) and is_rat(b) {
+        let d = a.a * b.b - b.a * a.b
+        if d > 0 {
+            return 1
+        }
+        if d < 0 {
+            return -1
+        }
+        return 0
+    }
+    return side(less(as_fix(a), as_fix(b)))
+}
+
+# Exact identities, applied before anything is worked, each named in the
+# notes: ln(exp(x)) = ln(e^x) = x, log10(10^x) = x and log2(2^x) = x for
+# every real x, and sin = tan = 0, cos = ±1 at whole multiples of π (180 in
+# degrees). floor(ln(e^3)) is 3 by proof, not by matching 640 places.
+let ID_LN = "used ln(e^x) = x exactly"
+let ID_LOG10 = "used log10(10^x) = x exactly"
+let ID_LOG2 = "used log2(2^x) = x exactly"
+let ID_PI = "used sin = tan = 0 and cos = ±1 at whole multiples of π (180°) exactly"
+
+def identities(tree, angle, used) {
+    let kind = tree.node
+    if kind == "neg" or kind == "fact" {
+        return {node: kind, arg: identities(tree.arg, angle, used)}
+    }
+    if kind == "bin" {
+        return {node: "bin", op: tree.op, left: identities(tree.left, angle, used), right: identities(tree.right, angle, used)}
+    }
+    if kind != "call" {
+        return tree
+    }
+    let inside = []
+    for x in tree.args {
+        append(inside, identities(x, angle, used))
+    }
+    let out = {node: "call", name: tree.name, args: inside}
+    if "at" in tree {
+        out["at"] = tree.at
+    }
+    if len(inside) != 1 {
+        return out
+    }
+    let inner = inside[0]
+    if tree.name == "ln" and inner.node == "call" and inner.name == "exp" and len(inner.args) == 1 {
+        return used_id(used, ID_LN, inner.args[0])
+    }
+    if inner.node == "bin" and inner.op == "^" {
+        let base = inner.left
+        if tree.name == "ln" and base.node == "name" and base.name == "e" {
+            return used_id(used, ID_LN, inner.right)
+        }
+        if base.node == "num" and base.value.den == 1 {
+            if tree.name == "log10" and base.value.num == 10 {
+                return used_id(used, ID_LOG10, inner.right)
+            }
+            if tree.name == "log2" and base.value.num == 2 {
+                return used_id(used, ID_LOG2, inner.right)
+            }
+        }
+    }
+    if tree.name == "sin" or tree.name == "cos" or tree.name == "tan" {
+        let k = half_turns(inner, angle)
+        if "k" in k {
+            let v = 0
+            if tree.name == "cos" {
+                v = 1
+                if k.k % 2 != 0 {
+                    v = -1
+                }
+            }
+            return used_id(used, ID_PI, {node: "num", value: {kind: "exact", num: v, den: 1}})
+        }
+    }
+    return out
+}
+
+def used_id(used, text, tree) {
+    if not (text in used) {
+        append(used, text)
+    }
+    return tree
+}
+
+# {k} when t is written as k π (radians) or 180 k (degrees) with k whole:
+# pi, -pi, 3*pi, pi*3, -2*pi, 180, -360, 2*180.
+def half_turns(t, angle) {
+    if t.node == "neg" {
+        let inner = half_turns(t.arg, angle)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if angle == "rad" and t.node == "name" and t.name == "pi" {
+        return {k: 1}
+    }
+    if angle == "deg" and t.node == "num" and t.value.den == 1 and t.value.num % 180 == 0 {
+        return {k: t.value.num // 180}
+    }
+    if t.node == "bin" and t.op == "*" {
+        let a = whole_literal(t.left)
+        let b = half_turns(t.right, angle)
+        if "k" in a and "k" in b {
+            return {k: a.k * b.k}
+        }
+        let c = half_turns(t.left, angle)
+        let d = whole_literal(t.right)
+        if "k" in c and "k" in d {
+            return {k: c.k * d.k}
+        }
+    }
+    return {}
+}
+
+def whole_literal(t) {
+    if t.node == "neg" {
+        let inner = whole_literal(t.arg)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if t.node == "num" and t.value.den == 1 {
+        return {k: t.value.num}
+    }
+    return {}
 }

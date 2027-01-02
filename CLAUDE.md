@@ -580,9 +580,9 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     rounded outward with proved series tails, worked at 40, 80, 160, 320 and 640 places until
     the answer and every step show the same 12 significant digits at both ends. What 640 places
     can't decide (Sean, 2027-01-01): a value that is zero to every place shows as 0 with the
-    note "zero to at least 640 decimal places" (sin(pi)); a whole-number edge under floor,
-    round, mod, ! or gcd is taken as exact, with a note (unless its known sign settles it);
-    anything else is an error, never unproved digits (Genesis, PR 24). Tiny values keep their digits: an exact argument goes
+    note "zero to at least 640 decimal places" (2 sin(pi/3) - sqrt(3)); a whole number is
+    never guessed (Sean, 2027-01-02, below); anything else is an error, never unproved digits
+    (Genesis, PR 24). Tiny values keep their digits: an exact argument goes
     straight into its series (sin, tan, atan, asin, sinh, tanh and ln near 1 of 10^-700 show
     1e-700); only a value below 10^-640 that comes out of cancelling (sin(pi - 10^-700),
     exp(10^-700) - 1) shows as 0 with the note. Exact powers stay exact while they fit the
@@ -606,7 +606,20 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
     A sum with a term known above 0 is strictly above the other term's lower end (and below 0,
     below its upper end), so ceil(exp(-7000) + 5) = 6 and floor(5 - exp(-7000)) = 4. floor
     uses an open upper end that sits on a whole number. What no mark settles (exp(-6000) -
-    exp(-7000), both within 10^-places of 0) still meets the edge rule.
+    exp(-7000), both within 10^-places of 0) goes to the proofs below.
+  - **Whole numbers are proved or refused** (Sean, 2027-01-02; the same in all three methods):
+    1. Exact identities first, on the typed tree, each named in the notes: ln(exp(x)) =
+       ln(e^x) = x, log10(10^x) = x, log2(2^x) = x, and sin = tan = 0, cos = ±1 at k π (180 k
+       in degrees) for a whole literal k. floor(ln(e^3)) = 3 and sin(pi) = 0 exactly.
+    2. f(A) - f(B) for one strictly increasing f (exp, ln, log10, log2, sqrt, sinh, tanh,
+       atan, asin) that no digits settle takes the sign of A - B, worked without adding steps:
+       ceil(exp(-6000) - exp(-7000)) = 1.
+    3. floor, ceil, round, mod, the whole-number argument of !, gcd, lcm, ncr and npr, and
+       asin at ±1 that 640 places can't settle: once more at 1,280 places (a digits limit
+       there is "can't be decided within the available precision").
+    4. Still not settled: an error, "... can't be decided at 1280 decimal places". min and max
+       of two values no places tell apart give the range of the smaller (larger) ends, which
+       is proved all the same.
   - **The work**: every operation on a non-exact value is a step. Operands that are steps are
     named by number; an exact operand by its value when that shows exactly, else by what was
     typed ("ln(1 + 1 ÷ 10 ^ 640)", not "ln(1)"). Each step's digits are that value's own proved

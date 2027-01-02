@@ -35,7 +35,7 @@ let BIG_EXP = 2763
 let BIG_WHOLE = "floor, ceil, round and mod of a value above 10^650 that isn't exact can't be proved"
 let BEYOND = "this answer or a step is more than 10^1200, too large for OmniCalc to prove"
 let MAX_STEPS = 60
-let CTX = {places: 40, final: false, notes: [], steps: [], cache: {}}
+let CTX = {places: 40, final: false, retry: false, notes: [], steps: [], cache: {}, ids: []}
 
 def fail(message) {
     throw("math: " + message)
@@ -44,6 +44,21 @@ def fail(message) {
 # Precision ran out for a decision: try again with more places.
 def undecided(what) {
     throw("math: undecided: " + what)
+}
+
+# A decision about a whole number or an end of a domain (floor, ceil,
+# round, mod, a factorial's argument, asin at 1) that the places worked
+# can't settle: more places, then once more at 1,280, then an error. Never
+# a guessed value (Sean, 2027-01-02).
+let RETRY_PLACES = 1280
+def edge(what) {
+    if not CTX.final {
+        undecided(what)
+    }
+    if not CTX.retry {
+        throw("math: retry: " + what)
+    }
+    fail(what + " can't be decided at " + str(RETRY_PLACES) + " decimal places: the value is within 10^-" + str(RETRY_PLACES) + " of where the answer changes")
 }
 
 def ceil_div(n, d) {
@@ -184,6 +199,12 @@ def known(r) {
 def signed(r, sgn) {
     if sgn != 0 and r.lo <= 0 and r.hi >= 0 {
         r["sign"] = sgn
+        # the known side bounds the far end at 0
+        if sgn > 0 {
+            r["lo"] = 0
+        } else {
+            r["hi"] = 0
+        }
     }
     return r
 }
@@ -883,24 +904,10 @@ def asin_range(x) {
         if rsign(x) == 0 {
             undecided("asin")
         }
-        # x is 1 or -1 to these places
-        if not CTX.final {
-            undecided("asin near 1")
-        }
-        let half = rdiv(pi_range(working()), from_exact({num: 2, den: 1}, working()))
-        note(edge_note("asin"))
-        if x.lo > 0 {
-            return half
-        }
-        return rneg(half)
+        # x is 1 or -1 to these places: which side of it can't be told
+        edge("asin")
     }
     return atan_range(rdiv(x, sqrt_range(rest)))
-}
-
-# The one wording for a decision made at a whole-number (or +-1) edge that
-# 640 places can't separate; methods 2 and 3 of the check word it the same.
-def edge_note(name) {
-    return name + ": decided at an edge the value matches to at least 640 decimal places, taken as exact"
 }
 
 def note(text) {
@@ -1180,14 +1187,10 @@ def floor_of(r, what) {
     if a == b {
         return sci.exact(a, 1)
     }
-    if not CTX.final {
-        undecided(what)
-    }
-    if b - a >= 2 {
+    if b - a >= 2 and CTX.final {
         fail(BIG_WHOLE)
     }
-    # the value is within 10^-places of the whole number b
-    note(edge_note(what))
+    edge(what)
     return sci.exact(b, 1)
 }
 
@@ -1253,23 +1256,41 @@ def range_call(name, vals, options) {
     }
     if name == "min" or name == "max" {
         let best = vals[0]
-        for v in vals {
-            let d = rsub(as_range(v, p), as_range(best, p))
-            let s = rsign(d)
-            if s == 0 and not (v.kind == "exact" and best.kind == "exact") {
-                if not CTX.final {
-                    undecided(name)
-                }
-                note(edge_note(name))
+        let tied = false
+        for k = 1 to len(vals) - 1 {
+            let v = vals[k]
+            let sg = rsign(rsub(as_range(v, p), as_range(best, p)))
+            if sg == 0 and not (v.kind == "exact" and best.kind == "exact") {
+                tied = true
             }
-            if (name == "min" and s < 0) or (name == "max" and s > 0) {
+            if (name == "min" and sg < 0) or (name == "max" and sg > 0) {
                 best = v
             }
         }
-        return best
+        if not tied {
+            return best
+        }
+        # two can't be told apart: the smallest (largest) of the ends, a
+        # proved range for the min (max) all the same
+        let out = as_range(vals[0], p)
+        for v in vals {
+            let r = as_range(v, p)
+            let q = out.p
+            if r.p > q {
+                q = r.p
+            }
+            let x = rescale(out, q)
+            let y = rescale(r, q)
+            if name == "min" {
+                out = make(extremes([x.lo, y.lo])[0], extremes([x.hi, y.hi])[0], q)
+            } else {
+                out = make(extremes([x.lo, y.lo])[1], extremes([x.hi, y.hi])[1], q)
+            }
+        }
+        return out
     }
-    # gcd, lcm, ncr, npr need whole numbers: a range that is one to the
-    # places worked is taken as it, with a note
+    # gcd, lcm, ncr, npr need whole numbers: a range within the places
+    # worked of one is not proof of one (edge: 1,280 places, then an error)
     let whole = []
     for v in vals {
         if v.kind == "exact" {
@@ -1280,7 +1301,8 @@ def range_call(name, vals, options) {
             if rsign(gap) != 0 {
                 fail(name + " needs whole numbers")
             }
-            note(edge_note(name))
+            # within 10^-places of a whole number is not proof of one
+            edge(name + "'s whole-number argument")
             append(whole, f)
         }
     }
@@ -1634,6 +1656,37 @@ def result_of(tree, v, label, children_stepped) {
     return out
 }
 
+let INCREASING = ["exp", "ln", "log10", "log2", "sqrt", "sinh", "tanh", "atan", "asin"]
+
+# The sign of A - B for tree = f(A) - f(B), f strictly increasing, when
+# A - B is settled; 0 otherwise. Worked without adding to the work.
+def increasing_sign(tree, options) {
+    let l = tree.left
+    let r = tree.right
+    if l.node != "call" or r.node != "call" or l.name != r.name or not (l.name in INCREASING) or len(l.args) != 1 or len(r.args) != 1 {
+        return 0
+    }
+    let kept = len(CTX.steps)
+    let a = eval_node(l.args[0], options).v
+    let b = eval_node(r.args[0], options).v
+    let trimmed = []
+    for k = 0 to kept - 1 {
+        append(trimmed, CTX.steps[k])
+    }
+    CTX["steps"] = trimmed
+    if a.kind == "exact" and b.kind == "exact" {
+        let d = sci.sub(a, b)
+        if d.num > 0 {
+            return 1
+        }
+        if d.num < 0 {
+            return -1
+        }
+        return 0
+    }
+    return rsign(rsub(as_range(a, working()), as_range(b, working())))
+}
+
 def exact_op(op, a, b) {
     if op == "+" {
         return sci.add(a, b)
@@ -1675,11 +1728,13 @@ def eval_node(tree, options) {
         let a = eval_node(tree.arg, options)
         let v = a.v
         if is_range(v) {
-            # a whole number to the places worked, taken as it, with a note
+            # a whole number to the places worked is not proof of one
             let f = floor_of(radd(v, from_exact(sci.exact(1, 2), v.p)), "!")
             if rsign(rsub(v, from_exact(f, v.p))) != 0 {
                 fail("factorial needs a whole number from 0 to 1000")
             }
+            # within 10^-places of a whole number is not proof of one
+            edge("!'s whole-number argument")
             v = f
         }
         let out = sci.eval_ast({node: "fact", arg: {node: "num", value: v}}, options)
@@ -1809,6 +1864,11 @@ def eval_node(tree, options) {
         v = radd(x, y)
     } else if tree.op == "-" {
         v = rsub(x, y)
+        if rsign(v) == 0 and known(v) == 0 {
+            # f(A) - f(B) for a strictly increasing f has the sign of A - B
+            # (exp(-6000) - exp(-7000) > 0 though both are below 10^-2000)
+            v = signed(v, increasing_sign(tree, options))
+        }
     } else if tree.op == "*" {
         # a product or quotient past 10^1200 is refused before it is worked
         # (its digits would overflow first)
@@ -1881,6 +1941,200 @@ export def proof_line(has_range, has_steps, notes) {
 }
 
 # text -> {value, display, exact_text, notes, work, proof, places, proved}.
+# One pass at CTX.places: {n} when every step and the answer are settled,
+# {retry: what} when a whole-number decision asks for more places, {} when
+# only more places will do.
+def attempt(tree, settings) {
+    CTX["notes"] = copy_list(CTX.ids)
+    CTX["steps"] = []
+    let outcome = {}
+    try {
+        outcome = {n: eval_node(tree, settings)}
+    } catch problem {
+        let message = str(problem)
+        if "retry:" in message and not CTX.retry {
+            return {retry: message[index_after(message, "retry: "):len(message)]}
+        }
+        if not ("undecided:" in message) or CTX.final {
+            throw(problem)
+        }
+        return {}
+    }
+    let lines = []
+    let all_decided = true
+    for k = 0 to len(CTX.steps) - 1 {
+        let shown = value_text(CTX.steps[k][1])
+        if "text" in shown {
+            if k < MAX_STEPS {
+                append(lines, str(k + 1) + ". " + CTX.steps[k][0] + " " + shown.text)
+            }
+        } else {
+            all_decided = false
+        }
+    }
+    let v = outcome.n.v
+    if all_decided and "text" in value_text(v) {
+        return {n: {v: v, lines: lines}}
+    }
+    if CTX.final {
+        fail("this answer can't be proved to 12 digits within 640 decimal places (it is too close to zero or to a rounding edge)")
+    }
+    return {}
+}
+
+def copy_list(items) {
+    let out = []
+    for x in items {
+        append(out, x)
+    }
+    return out
+}
+
+def index_after(text, part) {
+    for i = 0 to len(text) - len(part) {
+        if text[i:i + len(part)] == part {
+            return i + len(part)
+        }
+    }
+    return 0
+}
+
+def finish(done, places) {
+    let v = done.v
+    let notes = CTX.notes
+    let display = ""
+    if v.kind == "exact" {
+        display = sci.display(v, DIGITS)
+    } else if range_text(v).decided {
+        display = range_text(v).text
+    } else {
+        display = "0"
+        append(notes, ZERO_NOTE)
+    }
+    let exact = ""
+    if v.kind == "exact" {
+        exact = sci.exact_text(v)
+    }
+    return {value: v, display: display, exact_text: exact, notes: notes, work: done.lines, proof: proof_line(is_range(v), len(CTX.steps) > 0, notes), places: places, proved: is_range(v)}
+}
+
+# Exact identities, applied before anything is worked, each named in the
+# notes: ln(exp(x)) = ln(e^x) = x, log10(10^x) = x and log2(2^x) = x for
+# every real x, and sin = tan = 0, cos = ±1 at whole multiples of π (180 in
+# degrees). floor(ln(e^3)) is 3 by proof, not by matching 640 places.
+let ID_LN = "used ln(e^x) = x exactly"
+let ID_LOG10 = "used log10(10^x) = x exactly"
+let ID_LOG2 = "used log2(2^x) = x exactly"
+let ID_PI = "used sin = tan = 0 and cos = ±1 at whole multiples of π (180°) exactly"
+
+def identities(tree, angle, used) {
+    let kind = tree.node
+    if kind == "neg" or kind == "fact" {
+        return {node: kind, arg: identities(tree.arg, angle, used)}
+    }
+    if kind == "bin" {
+        return {node: "bin", op: tree.op, left: identities(tree.left, angle, used), right: identities(tree.right, angle, used)}
+    }
+    if kind != "call" {
+        return tree
+    }
+    let inside = []
+    for x in tree.args {
+        append(inside, identities(x, angle, used))
+    }
+    let out = {node: "call", name: tree.name, args: inside}
+    if "at" in tree {
+        out["at"] = tree.at
+    }
+    if len(inside) != 1 {
+        return out
+    }
+    let inner = inside[0]
+    if tree.name == "ln" and inner.node == "call" and inner.name == "exp" and len(inner.args) == 1 {
+        return used_id(used, ID_LN, inner.args[0])
+    }
+    if inner.node == "bin" and inner.op == "^" {
+        let base = inner.left
+        if tree.name == "ln" and base.node == "name" and base.name == "e" {
+            return used_id(used, ID_LN, inner.right)
+        }
+        if base.node == "num" and base.value.den == 1 {
+            if tree.name == "log10" and base.value.num == 10 {
+                return used_id(used, ID_LOG10, inner.right)
+            }
+            if tree.name == "log2" and base.value.num == 2 {
+                return used_id(used, ID_LOG2, inner.right)
+            }
+        }
+    }
+    if tree.name == "sin" or tree.name == "cos" or tree.name == "tan" {
+        let k = half_turns(inner, angle)
+        if "k" in k {
+            let v = 0
+            if tree.name == "cos" {
+                v = 1
+                if k.k % 2 != 0 {
+                    v = -1
+                }
+            }
+            return used_id(used, ID_PI, {node: "num", value: {kind: "exact", num: v, den: 1}})
+        }
+    }
+    return out
+}
+
+def used_id(used, text, tree) {
+    if not (text in used) {
+        append(used, text)
+    }
+    return tree
+}
+
+# {k} when t is written as k π (radians) or 180 k (degrees) with k whole:
+# pi, -pi, 3*pi, pi*3, -2*pi, 180, -360, 2*180.
+def half_turns(t, angle) {
+    if t.node == "neg" {
+        let inner = half_turns(t.arg, angle)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if angle == "rad" and t.node == "name" and t.name == "pi" {
+        return {k: 1}
+    }
+    if angle == "deg" and t.node == "num" and t.value.den == 1 and t.value.num % 180 == 0 {
+        return {k: t.value.num // 180}
+    }
+    if t.node == "bin" and t.op == "*" {
+        let a = whole_literal(t.left)
+        let b = half_turns(t.right, angle)
+        if "k" in a and "k" in b {
+            return {k: a.k * b.k}
+        }
+        let c = half_turns(t.left, angle)
+        let d = whole_literal(t.right)
+        if "k" in c and "k" in d {
+            return {k: c.k * d.k}
+        }
+    }
+    return {}
+}
+
+def whole_literal(t) {
+    if t.node == "neg" {
+        let inner = whole_literal(t.arg)
+        if "k" in inner {
+            return {k: 0 - inner.k}
+        }
+        return {}
+    }
+    if t.node == "num" and t.value.den == 1 {
+        return {k: t.value.num}
+    }
+    return {}
+}
+
 # Only numbers and + - * / ^, negation and ! (no names or functions).
 def plain(tree) {
     let kind = tree.node
@@ -1904,7 +2158,8 @@ export def evaluate(text, options) {
     if settings.angle != "rad" and settings.angle != "deg" {
         fail("angle must be rad or deg")
     }
-    let tree = sci.parse(sci.tokenize(text))
+    CTX["ids"] = []
+    let tree = identities(sci.parse(sci.tokenize(text)), settings.angle, CTX.ids)
     # plain arithmetic on numbers (no names, no functions): the exact engine
     # alone gives the same exact answer, with no steps to prove
     if plain(tree) {
@@ -1915,60 +2170,40 @@ export def evaluate(text, options) {
             quick = {kind: ""}
         }
         if quick.kind == "exact" {
-            return {value: quick, display: sci.display(quick, DIGITS), exact_text: sci.exact_text(quick), notes: [], work: [], proof: proof_line(false, false, []), places: LEVELS[0], proved: false}
+            return {value: quick, display: sci.display(quick, DIGITS), exact_text: sci.exact_text(quick), notes: CTX.ids, work: [], proof: proof_line(false, false, CTX.ids), places: LEVELS[0], proved: false}
         }
     }
     CTX["cache"] = {}
+    CTX["retry"] = false
     for i = 0 to len(LEVELS) - 1 {
         CTX["places"] = LEVELS[i]
         CTX["final"] = i == len(LEVELS) - 1
-        CTX["notes"] = []
-        CTX["steps"] = []
-        let outcome = {}
-        try {
-            outcome = {n: eval_node(tree, settings)}
-        } catch problem {
-            let message = str(problem)
-            if not ("undecided:" in message) or CTX.final {
+        let outcome = attempt(tree, settings)
+        if "n" in outcome {
+            return finish(outcome.n, LEVELS[i])
+        }
+        if "retry" in outcome {
+            # once more at 1,280 places, for a whole-number decision
+            CTX["places"] = RETRY_PLACES
+            CTX["retry"] = true
+            let again = {}
+            try {
+                again = attempt(tree, settings)
+            } catch problem {
+                CTX["retry"] = false
+                if "too many digits" in str(problem) {
+                    fail(outcome.retry + " can't be decided within the available precision (640 decimal places, and more would pass OmniCalc's 4,000-digit limit)")
+                }
+                if "undecided:" in str(problem) {
+                    fail(outcome.retry + " can't be decided at " + str(RETRY_PLACES) + " decimal places")
+                }
                 throw(problem)
             }
-        }
-        if "n" in outcome {
-            # every step and the answer must be decided at this level
-            let lines = []
-            let all_decided = true
-            for k = 0 to len(CTX.steps) - 1 {
-                let shown = value_text(CTX.steps[k][1])
-                if "text" in shown {
-                    if k < MAX_STEPS {
-                        append(lines, str(k + 1) + ". " + CTX.steps[k][0] + " " + shown.text)
-                    }
-                } else {
-                    all_decided = false
-                }
+            CTX["retry"] = false
+            if "n" in again {
+                return finish(again.n, RETRY_PLACES)
             }
-            let v = outcome.n.v
-            let answer = value_text(v)
-            if all_decided and "text" in answer {
-                let notes = CTX.notes
-                let display = ""
-                if v.kind == "exact" {
-                    display = sci.display(v, DIGITS)
-                } else if range_text(v).decided {
-                    display = range_text(v).text
-                } else {
-                    display = "0"
-                    append(notes, ZERO_NOTE)
-                }
-                let exact = ""
-                if v.kind == "exact" {
-                    exact = sci.exact_text(v)
-                }
-                return {value: v, display: display, exact_text: exact, notes: notes, work: lines, proof: proof_line(is_range(v), len(CTX.steps) > 0, notes), places: LEVELS[i], proved: is_range(v)}
-            }
-            if CTX.final {
-                fail("this answer can't be proved to 12 digits within 640 decimal places (it is too close to zero or to a rounding edge)")
-            }
+            fail(outcome.retry + " can't be decided at " + str(RETRY_PLACES) + " decimal places")
         }
     }
     fail("could not prove this answer")

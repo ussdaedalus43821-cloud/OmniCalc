@@ -1,5 +1,5 @@
 # module: proved
-# expect: 32
+# expect: 36
 #
 # The Math screen's proved calculator (src/math/proved.nova): every shown
 # digit of an irrational answer certified, against a 60-digit reference
@@ -7,6 +7,15 @@
 
 import "../../tools/check.nova" as t
 import "../../src/math/proved.nova" as pr
+
+def error_of(text) {
+    try {
+        pr.evaluate(text, {angle: "rad"})
+    } catch problem {
+        return str(problem)
+    }
+    return ""
+}
 
 def shown(text) {
     return pr.evaluate(text, {angle: "rad"}).display
@@ -22,10 +31,16 @@ for c in cases {
 t.check("13 irrational answers match a 60-digit reference to all 12 digits", right, 13)
 t.check("exact stays exact: 0.1 + 0.2, 1/3", [shown("0.1 + 0.2"), pr.evaluate("1/3", {angle: "rad"}).exact_text], ["0.3", "1/3"])
 t.check("degrees: sin(30) = 0.5, atan(1) = 45", [pr.evaluate("sin(30)", {angle: "deg"}).display, pr.evaluate("atan(1)", {angle: "deg"}).display], ["0.5", "45"])
-let zero = pr.evaluate("sin(pi)", {angle: "rad"})
-t.check("sin(pi): 0, with the note (Sean's choice)", [zero.display, zero.notes], ["0", ["zero to at least 640 decimal places"]])
+let zero = pr.evaluate("2*sin(pi/3) - sqrt(3)", {angle: "rad"})
+t.check("2 sin(pi/3) - sqrt(3): 0, with the note (Sean's choice)", [zero.display, zero.notes], ["0", ["zero to at least 640 decimal places"]])
+let sin_pi = pr.evaluate("sin(pi)", {angle: "rad"})
+t.check("sin(pi): exactly 0, by the identity at whole multiples of pi", [sin_pi.display, sin_pi.value.kind, sin_pi.notes], ["0", "exact", ["used sin = tan = 0 and cos = ±1 at whole multiples of π (180°) exactly"]])
 let whole = pr.evaluate("floor(ln(e^3))", {angle: "rad"})
-t.check("floor(ln(e^3)): 3, taken as exact with a note", [whole.display, whole.notes], ["3", ["floor: decided at an edge the value matches to at least 640 decimal places, taken as exact"]])
+t.check("floor(ln(e^3)): 3, proved by ln(e^x) = x (Sean's regression test)", [whole.display, whole.notes], ["3", ["used ln(e^x) = x exactly"]])
+t.check("ceil(exp(-6000) - exp(-7000)) = 1, proved because exp always grows (Sean's regression test)", [shown("ceil(exp(-6000) - exp(-7000))"), shown("floor(exp(-7000) - exp(-6000))"), shown("ceil(ln(3) - ln(2))")], ["1", "-1", "1"])
+t.check("a whole number it can't prove is an error after 1,280 places, never a guess", ["can't be decided at 1280" in error_of("floor(sqrt(2)^2)"), "can't be decided at 1280" in error_of("ceil(2*sin(pi/3) - sqrt(3))"), "can't be decided at 1280" in error_of("asin(sin(pi/2))"), "can't be decided at 1280" in error_of("(sqrt(2)^2)!")], [true, true, true, true])
+let retried = pr.evaluate("floor(cos(1)^2 + sin(1)^2 + exp(-2000))", {angle: "rad"})
+t.check("the 1,280-place retry settles an edge 640 places can't", [retried.display, retried.places, shown("ceil(cos(1)^2 + sin(1)^2 - 1 - exp(-2000))"), shown("ceil(exp(-3000) - exp(-3001))"), shown("min(pi, pi + exp(-7000))")], ["1", 1280, "0", "1", "3.14159265359"])
 t.check("e^(ln 2) - 2 is 0 to every digit worked", shown("e^(ln(2)) - 2"), "0")
 t.check("ln near 1 keeps its digits: ln(1.0000000000000000001)", shown("ln(1.0000000000000000001)"), "1e-19")
 t.check("exact special values: asin(1) = pi/2, log2(8) = 3", [shown("asin(1)"), shown("log2(8)")], ["1.57079632679", "3"])
@@ -42,14 +57,6 @@ t.check("a proved answer says how many places it was worked to", pr.evaluate("si
 t.check("huge and tiny: exp(700), sqrt(1/10^50)", [shown("exp(700)"), shown("sqrt(1/10^50)")], ["1.01423205474e+304", "1e-25"])
 
 # ---- Genesis, PR 24 test
-def error_of(text) {
-    try {
-        pr.evaluate(text, {angle: "rad"})
-    } catch problem {
-        return str(problem)
-    }
-    return ""
-}
 t.check("a tiny value next to a zero-to-640-places one keeps its digits", [shown("1e-639 - sin(pi)"), shown("sin(pi - 1/10^641)")], ["1e-639", "1e-641"])
 
 # ---- Genesis, PR 24 recheck
