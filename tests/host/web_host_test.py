@@ -151,7 +151,7 @@ class WebHostTest(unittest.TestCase):
             self.assertRegex(pinned, r"^\d+\.\d+\.\d+$", "pin an exact Pyodide release")
             self.assertEqual(config["pyodide_version"], pinned)
             self.assertEqual(config["pyodide_index_url"], "https://cdn.jsdelivr.net/pyodide/v{}/full/".format(pinned))
-            for name in build_web.PAGE_FILES + ["index.html", "search-index.json", "sitemap.xml", "guarantees/index.html"] + list(web_render.PAGES.values()):
+            for name in build_web.PAGE_FILES + ["index.html", "search-index.json", "sitemap.xml", "guarantees/index.html"] + list(web_render.PAGES.values()) + list(web_render.PROJECT_PAGES.values()):
                 self.assertTrue(os.path.isfile(os.path.join(out, name)), name)
             self.assertEqual(config["pages"], web_render.PAGES)
             for category in build_web.catalog()["categories"]:
@@ -176,6 +176,56 @@ class WebHostTest(unittest.TestCase):
 
     def test_the_site_list_and_the_renderer_agree(self):
         self.assertEqual(build_web.calculator_pages(), web_render.PAGES)
+        self.assertEqual(build_web.project_pages(), web_render.PROJECT_PAGES)
+
+    def test_a_project_page_has_a_picture_and_every_part_checked(self):
+        page = build_web.render_project_page("buy_house")
+        self.assertNotIn("omnicalc:", page)
+        self.assertNotIn("{{", page)
+        self.assertIn('data-screen="buy_house" data-live="true"', page)
+        answer = page[page.index('<section id="answer"'):page.index("<form class=\"inputs\"")]
+        # the picture, drawn from the checked mortgage result: the front wall
+        # split 20/80 and the month's column, each shape titled with its amount
+        self.assertIn('<rect class="pic-down" x="48" y="235" width="256" height="27"><title>Down payment: $80,000.00</title></rect>', answer)
+        self.assertIn('<rect class="pic-pi" x="424" y="103" width="88" height="159"><title>Principal and interest: $2,022.62 a month</title></rect>', answer)
+        # every number it draws is also in words
+        for words in ("Down payment: <strong>$80,000.00</strong>", "Loan: <strong>$320,000.00</strong>",
+                      "Property tax a month: <strong>$400.00</strong>", "Insurance a month: <strong>$125.00</strong>"):
+            self.assertIn(words, answer)
+        self.assertIn('<section class="part" data-part="mortgage"><h2>Mortgage</h2>', answer)
+        self.assertIn("Checked three independent ways: all three agree.", answer)
+        # one form: the mortgage's seven boxes, in its facade's order
+        self.assertEqual(web_render.render_form("buy_house"), web_render.render_form("mortgage"))
+        # a preview: built, but not linked, searched or indexed
+        self.assertIn('<meta name="robots" content="noindex">', page)
+        data = build_web.catalog()
+        self.assertNotIn("buy-a-house", json.dumps(build_web.search_index(data)))
+        self.assertNotIn("buy-a-house", build_web.sitemap(data, "https://example.org/"))
+        self.assertNotIn("buy-a-house", build_web.render_home(data))
+
+    def test_a_project_picture_is_hidden_when_a_part_fails_its_check(self):
+        project = app.calculate_project("buy_house", *app.default_project_inputs("buy_house"))
+        checks = app.self_check_project(project)
+        self.assertEqual([check["status"] for check in checks], ["verified"])
+        failed = [{"status": "failed", "answer": {}, "agreeing": [], "outvoted": 0, "methods": [{"error": "test"}], "method_names": ["self-check"]}]
+        html = web_render.render_project("buy_house", project, failed)
+        self.assertNotIn("<svg", html["answer"])
+        self.assertIn("The picture is hidden", html["answer"])
+        outvoted = [dict(checks[0], status="majority", outvoted=1)]
+        self.assertNotIn("<svg", web_render.render_project("buy_house", project, outvoted)["answer"])
+
+    def test_a_project_page_answer_and_its_check(self):
+        inputs = json.dumps(["500,000", "100,000", "7", "30", "", "6,000", ""])
+        first = json.loads(web_bridge.calculate_page_json("buy_house", inputs))
+        self.assertTrue(first["check_pending"])
+        self.assertIn("check-pending", first["html"]["answer"])
+        checked = json.loads(web_bridge.check_page_json("buy_house", inputs))
+        self.assertEqual(checked["check_status"], "verified")
+        self.assertIn("Property tax a month: <strong>$500.00</strong>", checked["html"]["answer"])
+        self.assertNotIn("Insurance a month", checked["html"]["answer"])
+        refused = json.loads(web_bridge.calculate_page_json("buy_house", json.dumps(["500,000", "600,000", "7", "30", "", "", ""])))
+        self.assertFalse(refused["ok"])
+        self.assertIn("down payment must be less than the home price", refused["error"])
 
     def test_the_name_is_in_one_place(self):
         # Every page takes the site's name from web/site.json.

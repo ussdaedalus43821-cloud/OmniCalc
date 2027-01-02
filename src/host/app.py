@@ -270,6 +270,79 @@ SCREENS.append({
 SCREENS_BY_KEY = {screen["key"]: screen for screen in SCREENS}
 SCREEN_KEYS = [screen["key"] for screen in SCREENS]
 
+# ---- project pages (website only) ----
+# A project is one page for a real job (buy a house, paint a room) that links
+# several screens to one form and one picture. Each part is a screen and the
+# project fields it takes, in its facade's order; a field two parts share is
+# typed once. The picture's facade (src/app/pictures/*.nova, drawn with
+# src/app/picture.nova) gets the parts' results, in order, and lays out every
+# shape; nothing here computes. Each part keeps its own 2-of-3 self-check.
+PROJECTS = [
+    {
+        "key": "buy_house",
+        "title": "Buy a house",
+        "parts": [
+            {"screen": "mortgage", "name": "Mortgage", "fields": ["price", "down", "rate", "years", "extra", "tax", "insurance"]},
+        ],
+        "picture": os.path.join("src", "app", "pictures", "house.nova"),
+    },
+]
+PROJECTS_BY_KEY = {project["key"]: project for project in PROJECTS}
+
+
+def project_fields(project_key):
+    """The project's form: each part's fields (the screens' own field tuples),
+    in order, a shared field once."""
+    fields = []
+    seen = set()
+    for part in PROJECTS_BY_KEY[project_key]["parts"]:
+        by_key = {field[0]: field for field in SCREENS_BY_KEY[part["screen"]]["fields"]}
+        if part["fields"] != [field[0] for field in SCREENS_BY_KEY[part["screen"]]["fields"]]:
+            raise ValueError("project {}: part {} must list its screen's fields in order".format(project_key, part["screen"]))
+        for key in part["fields"]:
+            if key not in seen:
+                seen.add(key)
+                fields.append(by_key[key])
+    return fields
+
+
+def project_inputs(project_key, inputs):
+    """The project form's boxes as typed -> each part's inputs, in its order."""
+    typed = dict(zip([field[0] for field in project_fields(project_key)], inputs))
+    return [[typed[key] for key in part["fields"]] for part in PROJECTS_BY_KEY[project_key]["parts"]]
+
+
+def calculate_project(project_key, *inputs):
+    """{parts: [{screen, name, inputs, result}], picture}: every part worked
+    out by its own facade, then the picture drawn from their results."""
+    project = PROJECTS_BY_KEY[project_key]
+    parts = []
+    for part, part_inputs in zip(project["parts"], project_inputs(project_key, inputs)):
+        parts.append({"screen": part["screen"], "name": part["name"], "inputs": part_inputs,
+                      "result": calculate(part["screen"], *part_inputs)})
+    engine_key = "__picture__" + project_key
+    if engine_key not in _engines:
+        nova_runtime.assert_pinned()
+        novalang = nova_runtime.load_novalang()
+        nova = novalang.Nova()
+        nova.load_file(os.path.join(REPO_ROOT, project["picture"]))
+        _engines[engine_key] = (nova, novalang.NovaLangError)
+    nova, error_type = _engines[engine_key]
+    try:
+        picture = nova.call("calculate", *[part["result"] for part in parts])
+    except error_type as error:
+        raise CalculationError(str(error)) from None
+    return {"parts": parts, "picture": picture}
+
+
+def self_check_project(project):
+    """Each part's own 2-of-3 self-check, in order (None for a part without one)."""
+    return [self_check(part["screen"], part["inputs"], part["result"]) for part in project["parts"]]
+
+
+def default_project_inputs(project_key):
+    return [field[2] for field in project_fields(project_key)]
+
 # String formatting, timing, and the smoke-test click delays in parse_args are
 # the only places arithmetic operators may appear (tests/host/bridge_test.py
 # checks).

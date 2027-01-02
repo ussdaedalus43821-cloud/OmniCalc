@@ -126,6 +126,8 @@ export def calculate(price_text, down_text, rate_text, years_text, extra_text, t
         answer_breakdown: answer_breakdown,
         answer_interest: {before: "You'll pay ", amount: table.total_interest, after: " in interest, and the loan is paid off in " + view.duration_text(table.payoff_period) + "."},
         answer_saving: saving,
+        home_price: price.minor,
+        down_payment: down.minor,
         loan_amount: principal.minor,
         payment: payment.minor,
         tax_month: tax_month,

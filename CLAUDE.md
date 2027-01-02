@@ -178,17 +178,28 @@ The decision record is in `docs/NOVALANG-QUESTIONS.md` ("Decisions 2026-10-31", 
   math and there is no arithmetic exception. See `mortgage_screen.nova` `chart()`.
 - **Pages:** one shared template, `web/pages/calculator.html`, with `<!-- omnicalc:answer -->`,
   `<!-- omnicalc:form -->` and `<!-- omnicalc:result -->` marks, plus `index.html` (home and
-  search), `category.html`, `guarantees.html` and `partials/` (head, header,
+  search), `category.html`, `guarantees.html`, `project.html` and `partials/` (head, header,
   footer). `web/site.css` (phone first, two columns from 900px, light and dark mode) and
   `web/engine/page.js` (the page controller); `web/site.js` runs the theme switch and the search
   (no arithmetic, same rules as the engine JS). The answer sits at the top; ad spaces are empty
   fixed-height boxes, one below the results and one at the bottom, never between the inputs and
   the answer.
-- **One list, one name (Phase 0):** `web/calculators.json` lists every category and calculator; the build makes the home page, category pages, calculator pages, the search
+- **One list, one name (Phase 0):** `web/calculators.json` lists every category, calculator and
+  project page; the build makes the home page, category pages, calculator pages, the search
   index, the sitemap and a forwarding page at each calculator's old address from it. A
-  calculator's address is `/<slug>/` with no category in it. `web_render.PAGES` must match it (tests check). The site's name (DaedCalc), tagline, links and
+  calculator's address is `/<slug>/` with no category in it. `web_render.PAGES` and
+  `PROJECT_PAGES` must match it (tests check). The site's name (DaedCalc), tagline, links and
   base address live only in `web/site.json`; templates say `{{brand}}`, and user-visible engine
   text names no brand.
+- **Project pages with a picture (Phase 0 template):** `app.PROJECTS` joins screens ("parts")
+  to one form (a shared field once) and one picture. The picture is drawn in NovaLang by
+  `src/app/pictures/<name>.nova` with the shared drawing layer `src/app/picture.nova`
+  (whole-number shapes, `share()` splits a length exactly, `iso()` 2:1 projection);
+  `web_render.render_picture` only writes the shapes and a legend of every number in words.
+  Each part keeps its own self-check badge; the picture is hidden when a part is outvoted or
+  fails. `web_bridge.calculate_page_json` / `check_page_json` take a project key too; a
+  project form has `data-live` and recalculates 600 ms after typing stops. A project with
+  `"preview": true` is built but not linked, searched or indexed (`buy-a-house` for now).
 - **Big integers fail closed.** A JavaScript number holds whole numbers exactly only up to
   2^53 - 1. `engine-core.js` parses every result with a check and throws on any larger integer
   instead of rounding it. Today's results are far inside that; a façade whose result could exceed
@@ -780,6 +791,7 @@ scope (the sales tax and auto loan calculators, website batch 1, from Sean's web
 - src/check/self_check.nova, loan_check.nova — the 2-of-3 self-check of the website calculators (M-web7)
 - src/app/auto_loan_screen.nova, tip_screen.nova, percentage_screen.nova, sales_tax_screen.nova —
   website batch 1 (M-web4; desktop tabs and web pages)
+- src/app/picture.nova, src/app/pictures/ — the project pages' drawing layer and pictures (Phase 0)
 - web/ — the website: site.json (name), calculators.json (the list), pages/ (templates),
   site.css, site.js (theme, search), engine/ (Web Worker, engine core, client, page
   controller), test.html, pinned Pyodide

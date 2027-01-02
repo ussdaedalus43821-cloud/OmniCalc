@@ -1,0 +1,36 @@
+# module: picture
+# expect: 7
+#
+# The shared drawing layer (src/app/picture.nova) and the "Buy a house"
+# picture: whole-number shapes whose sizes add up exactly.
+
+import "../../tools/check.nova" as t
+import "../../src/app/picture.nova" as pic
+import "../../src/app/pictures/house.nova" as house
+import "../../src/app/mortgage_screen.nova" as mortgage
+
+t.check("share: pieces add up to exactly the length", pic.share([1, 1, 1], 100), [34, 33, 33])
+t.check("share: in proportion, the largest remainders get the leftover", pic.share([202262, 40000, 12500], 200), [159, 31, 10])
+t.check("share: a zero amount gets nothing", pic.share([5, 0, 5], 7), [4, 0, 3])
+t.check("iso: the 2:1 projection in whole numbers", [pic.iso([0, 0, 0], [100, 50]), pic.iso([10, 0, 0], [100, 50]), pic.iso([0, 10, 0], [100, 50]), pic.iso([0, 0, 10], [100, 50])], [[100, 50], [120, 60], [80, 60], [100, 30]])
+
+let r = mortgage.calculate("400,000", "80,000", "6.5", "30", "", "4,800", "1,500")
+let p = house.calculate(r)
+let wall = []
+let month = []
+for s in p.shapes {
+    if s.class == "pic-down" or s.class == "pic-loan" {
+        append(wall, s.height)
+    }
+    if s.class == "pic-pi" or s.class == "pic-tax" or s.class == "pic-insurance" {
+        append(month, s.height)
+    }
+}
+t.check("house: the front is the down payment (20%) under the loan, 136 units in all", wall, [27, 109])
+t.check("house: the month's column is principal and interest, tax and insurance, 200 units in all", month, [159, 31, 10])
+let names = []
+for item in p.legend {
+    append(names, item.name + " " + str(item.amount))
+}
+t.check("house: every number drawn is in the legend", names, ["Down payment 8000000", "Loan 32000000", "Principal and interest a month 202262", "Property tax a month 40000", "Insurance a month 12500"])
+t.finish()
