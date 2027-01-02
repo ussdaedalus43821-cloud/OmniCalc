@@ -257,13 +257,33 @@ def loan_method(method, principal, terms, extra, shown) {
     return {payment: found.payment, interest: main.interest, months: main.months, saved: saved}
 }
 
-def display_mortgage(result, principal, extra) {
-    let payment = result.answer_payment.amount
+# Method 1 for the monthly tax and insurance: what the page shows, read
+# back. A payment with them shows the total, then principal and interest.
+def display_mortgage(result, principal, extra, escrowed) {
+    let payment = 0
+    let total = result.answer_payment.amount
+    if escrowed {
+        if not phrase_is(result.answer_payment, "Your monthly payment is ", " with property tax and insurance.") {
+            return shown_error("the payment sentence")
+        }
+        if not phrase_is(result.answer_breakdown, "Principal and interest are ", " of it.") {
+            return shown_error("the principal and interest sentence")
+        }
+        payment = result.answer_breakdown.amount
+    } else {
+        if not phrase_is(result.answer_payment, "Your monthly payment is ", ".") {
+            return shown_error("the payment sentence")
+        }
+        if "amount" in result.answer_breakdown or result.answer_breakdown.before != "" or result.answer_breakdown.after != "" {
+            return shown_error("a principal and interest sentence with no tax or insurance")
+        }
+        payment = total
+    }
+    if result.payment != payment or result.total_month != total {
+        return shown_error("the monthly payment")
+    }
     let interest = result.answer_interest.amount
     let months = result.payoff_period
-    if not phrase_is(result.answer_payment, "Your monthly payment is ", ".") {
-        return shown_error("the payment sentence")
-    }
     if not phrase_is(result.answer_interest, "You'll pay ", " in interest, and the loan is paid off in " + months_words(months) + ".") {
         return shown_error("the interest sentence")
     }
@@ -290,7 +310,22 @@ def display_mortgage(result, principal, extra) {
     } else if "amount" in result.answer_saving or result.answer_saving.before != "" or result.answer_saving.after != "" {
         return shown_error("a saving sentence with no extra payments")
     }
-    return {payment: payment, saved_interest: saved.interest, interest: interest, months: months, saved_months: saved.months}
+    return {total_month: total, payment: payment, tax_month: result.tax_month, insurance_month: result.insurance_month, saved_interest: saved.interest, interest: interest, months: months, saved_months: saved.months}
+}
+
+# 1/12 of a yearly amount in cents, rounded half-up, two ways that share no
+# code with the calculator's money.round_half_up.
+def twelfth(cents, method) {
+    if method == 2 {
+        # floor((2a + 12) / 24)
+        return (2 * cents + 12) // 24
+    }
+    # whole twelfths, then one more cent when the rest is half a cent or more
+    let whole = cents // 12
+    if (cents - whole * 12) * 2 >= 12 {
+        return whole + 1
+    }
+    return whole
 }
 
 def mortgage_methods(typed, result) {
@@ -299,16 +334,20 @@ def mortgage_methods(typed, result) {
     let monthly = inputs.limited_monthly_rate(typed[2], "interest rate")
     let years = inputs.count(typed[3], "loan term in years", 1, 50)
     let extra = inputs.limited_amount(blank_is_zero(typed[4]), "extra payment per month")
+    let tax_year = inputs.limited_amount(blank_is_zero(typed[5]), "property tax per year")
+    let insurance_year = inputs.limited_amount(blank_is_zero(typed[6]), "home insurance per year")
     let principal = price.minor - down.minor
     let terms = loan_terms(monthly, years * 12)
     let shown = {monthly: result.extra_tables[0].rows, yearly: result.rows, extra_at: 5, adjustment_at: 6}
-    let methods = [display_mortgage(result, principal, extra.minor)]
+    let methods = [display_mortgage(result, principal, extra.minor, result.tax_month + result.insurance_month > 0)]
     for method in [2, 3] {
         let m = loan_method(method, principal, terms, extra.minor, shown)
         if "error" in m {
             append(methods, m)
         } else {
-            append(methods, {payment: m.payment, saved_interest: m.saved.interest, interest: m.interest, months: m.months, saved_months: m.saved.months})
+            let tax_month = twelfth(tax_year.minor, method)
+            let insurance_month = twelfth(insurance_year.minor, method)
+            append(methods, {total_month: m.payment + tax_month + insurance_month, payment: m.payment, tax_month: tax_month, insurance_month: insurance_month, saved_interest: m.saved.interest, interest: m.interest, months: m.months, saved_months: m.saved.months})
         }
     }
     return methods

@@ -1,0 +1,73 @@
+{
+ "comment": "Every calculator and category on the site. tools/build_web.py builds the home page, the category pages, the calculator pages, search and the sitemap from this list. A calculator's address is /<slug>/, so moving it to another category never breaks a link. 'old' is an address it had before, which now forwards to the new one. A project page (projects) joins several calculators on one page with a picture (app.PROJECTS); one marked preview is built but not linked, searched or indexed yet.",
+ "categories": [
+  {"slug": "money", "name": "Money & investing", "blurb": "Loans, savings, interest, retirement and taxes"},
+  {"slug": "home-auto", "name": "Home & auto", "blurb": "Mortgages, rent or buy, car loans and fuel"},
+  {"slug": "everyday", "name": "Everyday", "blurb": "Tips, percentages, discounts and sales tax"},
+  {"slug": "school", "name": "School & education", "blurb": "Grades, GPA, test scores and study time"},
+  {"slug": "math", "name": "Math & statistics", "blurb": "Scientific, fractions, averages and equations"},
+  {"slug": "health", "name": "Health & fitness", "blurb": "BMI, calories, heart rate and pace"},
+  {"slug": "convert", "name": "Unit converters", "blurb": "Length, weight, volume, temperature and currency"},
+  {"slug": "date-time", "name": "Date & time", "blurb": "Ages, date differences, countdowns and time zones"},
+  {"slug": "science", "name": "Science & engineering", "blurb": "Physics, electricity, chemistry and half-life"},
+  {"slug": "dev", "name": "Developer tools", "blurb": "Encoders, converters, subnets and IDs"}
+ ],
+ "calculators": [
+  {
+   "slug": "mortgage", "screen": "mortgage", "category": "home-auto", "popular": true, "old": "mortgage.html",
+   "name": "Mortgage calculator",
+   "title": "Mortgage Calculator: exact monthly payment, tax, insurance and interest",
+   "description": "Free mortgage calculator with exact math: your monthly payment with property tax and insurance, total interest, payoff time and what extra payments save, worked out to the cent.",
+   "blurb": "Monthly payment with tax and insurance, interest and extra payments",
+   "intro": "Your monthly payment, with property tax and home insurance if you add them, the interest you'll pay and when the loan is paid off. Every cent is worked out exactly, then checked three independent ways.",
+   "keywords": ["house payment", "home loan", "mortgage payment", "amortization", "piti", "property tax", "home insurance", "extra payment", "interest"]
+  },
+  {
+   "slug": "auto-loan", "screen": "auto_loan", "category": "home-auto", "popular": true, "old": "auto-loan.html",
+   "name": "Auto loan calculator",
+   "title": "Auto Loan Calculator: exact car payment with tax and trade-in",
+   "description": "Free auto loan calculator with exact math: your monthly car payment, sales tax, interest and total cost, worked out to the cent.",
+   "blurb": "Car payment with sales tax, trade-in and total cost",
+   "intro": "Your monthly car payment, the sales tax, the interest and what the car costs in all. Every cent is worked out exactly, then checked three independent ways.",
+   "keywords": ["car payment", "car loan", "vehicle loan", "truck loan", "trade in", "down payment", "auto finance"]
+  },
+  {
+   "slug": "tip", "screen": "tip", "category": "everyday", "popular": true, "old": "tip.html",
+   "name": "Tip calculator",
+   "title": "Tip Calculator: exact tip and bill split",
+   "description": "Free tip calculator with exact math: the tip, the total, and an even split to the cent that always adds up.",
+   "blurb": "Tip, total and an even split to the cent",
+   "intro": "The tip, the total, and how to split it. When the bill doesn't divide evenly, it tells you exactly who pays the extra cent, so the shares always add up.",
+   "keywords": ["gratuity", "split bill", "restaurant", "tip percent", "bill split"]
+  },
+  {
+   "slug": "percentage", "screen": "percentage", "category": "everyday", "popular": true, "old": "percentage.html",
+   "name": "Percentage calculator",
+   "title": "Percentage Calculator: exact percent of, percent and percent change",
+   "description": "Free percentage calculator with exact math: X% of Y, X is what percent of Y, and percent change, exact whenever possible.",
+   "blurb": "Percent of, what percent, and percent change",
+   "intro": "What is X% of Y, what percent X is of Y, or the percent change from X to Y. The numbers are used exactly as typed, and the answer says when it's exact and when it's rounded.",
+   "keywords": ["percent", "percent change", "percent increase", "percent decrease", "what percent", "ratio"]
+  },
+  {
+   "slug": "sales-tax", "screen": "sales_tax", "category": "everyday", "popular": true, "old": "sales-tax.html",
+   "name": "Sales tax calculator",
+   "title": "Sales Tax Calculator: exact tax and total",
+   "description": "Free sales tax calculator with exact math: the tax and the total price, rounded once to the cent.",
+   "blurb": "Tax and total price",
+   "intro": "The sales tax on a price and what you'll pay in total. Type your combined state and local rate; the tax is worked out exactly and rounded once, to the cent.",
+   "keywords": ["tax", "price with tax", "state tax", "local tax", "vat", "total price"]
+  }
+ ],
+ "projects": [
+  {
+   "slug": "buy-a-house", "project": "buy_house", "category": "home-auto", "preview": true,
+   "name": "Buy a house",
+   "title": "Buy a House: your monthly payment, pictured",
+   "description": "Buying a home, in one place with exact math: the monthly payment with property tax and insurance, pictured beside the house.",
+   "blurb": "The house and its monthly cost in one picture",
+   "intro": "One page for buying a home. The picture shows how much of the price is your down payment and how each month's payment splits into the loan, property tax and insurance. Every number in the picture is also listed in words, and each answer is checked three ways.",
+   "keywords": ["home buying", "house", "mortgage", "property tax", "home insurance", "down payment"]
+  }
+ ]
+}

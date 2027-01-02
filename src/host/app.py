@@ -84,13 +84,18 @@ SCREENS = [
             ("rate", "Interest rate (%)", "6.5"),
             ("years", "Loan term (years)", "30"),
             ("extra", "Extra payment per month", "0.00"),
+            ("tax", "Property tax per year (optional)", "4,800.00"),
+            ("insurance", "Home insurance per year (optional)", "1,500.00"),
         ],
         "summary": [
             ("answer_payment", "Monthly payment", "phrase"),
+            ("answer_breakdown", "Principal and interest", "phrase"),
             ("answer_interest", "Interest", "phrase"),
             ("answer_saving", "Extra payments", "phrase"),
             ("loan_amount", "Loan amount", "money"),
-            ("total_paid", "Total paid", "money"),
+            ("tax_month", "Property tax per month", "money"),
+            ("insurance_month", "Insurance per month", "money"),
+            ("total_paid", "Total paid (principal and interest)", "money"),
         ],
     },
     {
@@ -265,6 +270,79 @@ SCREENS.append({
 SCREENS_BY_KEY = {screen["key"]: screen for screen in SCREENS}
 SCREEN_KEYS = [screen["key"] for screen in SCREENS]
 
+# ---- project pages (website only) ----
+# A project is one page for a real job (buy a house, paint a room) that links
+# several screens to one form and one picture. Each part is a screen and the
+# project fields it takes, in its facade's order; a field two parts share is
+# typed once. The picture's facade (src/app/pictures/*.nova, drawn with
+# src/app/picture.nova) gets the parts' results, in order, and lays out every
+# shape; nothing here computes. Each part keeps its own 2-of-3 self-check.
+PROJECTS = [
+    {
+        "key": "buy_house",
+        "title": "Buy a house",
+        "parts": [
+            {"screen": "mortgage", "name": "Mortgage", "fields": ["price", "down", "rate", "years", "extra", "tax", "insurance"]},
+        ],
+        "picture": os.path.join("src", "app", "pictures", "house.nova"),
+    },
+]
+PROJECTS_BY_KEY = {project["key"]: project for project in PROJECTS}
+
+
+def project_fields(project_key):
+    """The project's form: each part's fields (the screens' own field tuples),
+    in order, a shared field once."""
+    fields = []
+    seen = set()
+    for part in PROJECTS_BY_KEY[project_key]["parts"]:
+        by_key = {field[0]: field for field in SCREENS_BY_KEY[part["screen"]]["fields"]}
+        if part["fields"] != [field[0] for field in SCREENS_BY_KEY[part["screen"]]["fields"]]:
+            raise ValueError("project {}: part {} must list its screen's fields in order".format(project_key, part["screen"]))
+        for key in part["fields"]:
+            if key not in seen:
+                seen.add(key)
+                fields.append(by_key[key])
+    return fields
+
+
+def project_inputs(project_key, inputs):
+    """The project form's boxes as typed -> each part's inputs, in its order."""
+    typed = dict(zip([field[0] for field in project_fields(project_key)], inputs))
+    return [[typed[key] for key in part["fields"]] for part in PROJECTS_BY_KEY[project_key]["parts"]]
+
+
+def calculate_project(project_key, *inputs):
+    """{parts: [{screen, name, inputs, result}], picture}: every part worked
+    out by its own facade, then the picture drawn from their results."""
+    project = PROJECTS_BY_KEY[project_key]
+    parts = []
+    for part, part_inputs in zip(project["parts"], project_inputs(project_key, inputs)):
+        parts.append({"screen": part["screen"], "name": part["name"], "inputs": part_inputs,
+                      "result": calculate(part["screen"], *part_inputs)})
+    engine_key = "__picture__" + project_key
+    if engine_key not in _engines:
+        nova_runtime.assert_pinned()
+        novalang = nova_runtime.load_novalang()
+        nova = novalang.Nova()
+        nova.load_file(os.path.join(REPO_ROOT, project["picture"]))
+        _engines[engine_key] = (nova, novalang.NovaLangError)
+    nova, error_type = _engines[engine_key]
+    try:
+        picture = nova.call("calculate", *[part["result"] for part in parts])
+    except error_type as error:
+        raise CalculationError(str(error)) from None
+    return {"parts": parts, "picture": picture}
+
+
+def self_check_project(project):
+    """Each part's own 2-of-3 self-check, in order (None for a part without one)."""
+    return [self_check(part["screen"], part["inputs"], part["result"]) for part in project["parts"]]
+
+
+def default_project_inputs(project_key):
+    return [field[2] for field in project_fields(project_key)]
+
 # String formatting, timing, and the smoke-test click delays in parse_args are
 # the only places arithmetic operators may appear (tests/host/bridge_test.py
 # checks).
@@ -297,7 +375,9 @@ def load_engine(screen_key, fresh=False):
 # (key, label, kind), kinds as in SCREENS plus "months" and "money_list".
 SELF_CHECK_FACADE = os.path.join("src", "check", "self_check.nova")
 SELF_CHECK_FIELDS = {
-    "mortgage": [("payment", "Monthly payment", "money"), ("interest", "Total interest", "money"),
+    "mortgage": [("total_month", "Monthly payment with tax and insurance", "money"), ("payment", "Principal and interest", "money"),
+                 ("tax_month", "Property tax per month", "money"), ("insurance_month", "Insurance per month", "money"),
+                 ("interest", "Total interest", "money"),
                  ("months", "Paid off in", "months"), ("saved_interest", "Interest saved by extra payments", "money"),
                  ("saved_months", "Paid off sooner by", "months")],
     "auto_loan": [("payment", "Monthly payment", "money"), ("tax", "Sales tax", "money"),
@@ -381,9 +461,17 @@ def percent_text(hundredths):
     return format_minor(hundredths, 2) + "%"
 
 
+def is_refusal(answer):
+    """True when the checked answer is an error (the Math screen's "error:"
+    result), which all three methods can agree on without any number."""
+    return isinstance(answer, dict) and answer.get("result") == "error"
+
+
 def check_summary(check):
     """One plain sentence on how the self-check came out."""
     if check["status"] == "verified":
+        if is_refusal(check.get("answer")):
+            return "Checked three independent ways: none of the three can give a proved answer, so no number is shown."
         return "Checked three independent ways: all three agree."
     if check["status"] == "majority":
         return ("Two of three independent checks agree on this answer; the third, {}, got a different result. "
@@ -404,7 +492,7 @@ def report_url(screen_key, inputs, check):
     lines.extend(["", "Results of the three methods:"])
     for name, method in zip(check.get("method_names", []), check.get("methods", [])):
         lines.append("- {}: {}".format(name, json.dumps(method, sort_keys=True)))
-    lines.extend(["", "(Filled in by OmniCalc's self-check. Nothing was sent until you submitted this issue.)"])
+    lines.extend(["", "(Filled in by the calculator's self-check. Nothing was sent until you submitted this issue.)"])
     title = "Self-check {}: {}".format(check["status"], screen["title"])
     return "{}?{}".format(REPORT_URL, urlencode({"title": title, "body": "\n".join(lines)}))
 
@@ -686,6 +774,10 @@ def build_tab(notebook, screen, debug, tk, ttk, filedialog):
         if check["status"] == "majority" and check["outvoted"] == 1:
             text = text + " " + "; ".join("{}: {}".format(label, value) for label, value in check_lines(screen["key"], check["answer"], 2))
         if check["status"] == "verified":
+            if is_refusal(check.get("answer")):
+                # agreeing on an error is no checkmark
+                check_label.config(text=text, foreground="")
+                return
             check_label.config(text="\u2713 " + text, foreground="#1e7d32")
             return
         logged = log_self_check(screen["key"], typed, check)

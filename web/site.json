@@ -1,0 +1,10 @@
+{
+ "comment": "The site's name and links, in one place. Change the name here and rebuild; nothing else names it.",
+ "name": "DaedCalc",
+ "tagline": "Exact math you can check",
+ "home_title": "Free calculators with exact, checked math",
+ "home_intro": "Every answer is worked out exactly, in whole numbers, then checked three independent ways before it's shown. The math runs on your own device, and nothing you type is sent anywhere.",
+ "repo_url": "https://github.com/ussdaedalus43821-cloud/OmniCalc",
+ "suggest_url": "https://github.com/ussdaedalus43821-cloud/OmniCalc/issues/new",
+ "base_url": "https://ussdaedalus43821-cloud.github.io/OmniCalc/"
+}

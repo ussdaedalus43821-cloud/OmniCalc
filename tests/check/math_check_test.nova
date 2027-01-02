@@ -1,5 +1,5 @@
 # module: math_check
-# expect: 22
+# expect: 23
 #
 # The Math screen's self-check: the calculator's proved answer against two
 # more proofs with none of its code, each method broken in turn, a shown
@@ -118,5 +118,12 @@ for e in ["root(exp(-7000), 15)", "root(exp(-7000), 100)", "root(root(-exp(-7000
     append(lost, c.status + " " + shown)
 }
 t.check("a root of a value whose size was lost is an error, never 0 with the note (Genesis, round 8)", lost, ["verified error", "verified error", "verified error", "verified 3.66787458418e-348", "verified 3.66787458418e-348", "verified 5.07595889755e-435", "verified 1.71859165606e-145", "verified 0", "verified 0"])
+
+let tiny_cos = []
+for e in ["root(1-cos(exp(-1200)), 4)", "sqrt(1-cos(exp(-800)))"] {
+    let c = run(typed(e, "rad", "", "m", "ft"), [])
+    append(tiny_cos, c.status + " " + c.answer.result)
+}
+t.check("1 - cos of a long tiny value under a root: all three prove it (Genesis, round 9; the desktop showed -)", tiny_cos, ["verified 2.22870896042e-261", "verified 2.59357899101e-348"])
 
 t.finish()

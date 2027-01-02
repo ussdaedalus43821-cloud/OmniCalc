@@ -1,5 +1,5 @@
 # module: mortgage_screen
-# expect: 31
+# expect: 35
 #
 # The mortgage screen. Its loan math is the amortization screen's, so the
 # canonical case is checked against amortization_screen.calculate() on the
@@ -11,7 +11,7 @@ import "../../tools/check.nova" as t
 import "../../src/app/mortgage_screen.nova" as screen
 import "../../src/app/amortization_screen.nova" as amortization
 
-let r = screen.calculate("400,000", "80,000", "6.5", "30", "")
+let r = screen.calculate("400,000", "80,000", "6.5", "30", "", "", "")
 let same = amortization.calculate("320,000", "6.5", "360", "")
 t.check("loan amount = price - down payment", r.loan_amount, 32000000)
 t.check("payment (independent reference)", r.payment, 202262)
@@ -58,34 +58,46 @@ t.check("bars never overlap", tiles, true)
 t.check("the last bar ends inside the plot", c.bars[29].x + c.bars[29].width <= c.plot.left + c.plot.width, true)
 t.check("year labels: 1, every 5th, and the last", len(c.labels), 7)
 let short_labels = []
-for label in screen.calculate("300000", "60000", "6", "26", "").chart.labels {
+for label in screen.calculate("300000", "60000", "6", "26", "", "", "").chart.labels {
     append(short_labels, label.text)
 }
 t.check("a 5th year right before the last isn't labelled (no overlap)", short_labels, ["1", "5", "10", "15", "20", "26"])
 
-let e = screen.calculate("400000", "80000", "6.5", "30", "200")
+let e = screen.calculate("400000", "80000", "6.5", "30", "200", "", "")
 let e_same = amortization.calculate("320000", "6.5", "360", "200")
 t.check("extra payments: payoff month matches the amortization screen", e.payoff_period, e_same.payoff_period)
 t.check("extra payments: the saving is against the same loan with none", e.answer_saving, {before: "Your extra payments pay it off 6 years 7 months sooner and save ", amount: same.total_interest - e_same.total_interest, after: " in interest."})
 
-let tiny = screen.calculate("400000", "80000", "6.5", "30", "0.01")
+let tiny = screen.calculate("400000", "80000", "6.5", "30", "0.01", "", "")
 let tiny_same = amortization.calculate("320000", "6.5", "360", "0.01")
 t.check("a tiny extra payment doesn't claim an earlier payoff", tiny.answer_saving, {before: "Your extra payments save ", amount: same.total_interest - tiny_same.total_interest, after: " in interest, but the loan is still paid off in the same month."})
 
 t.check("duration: years and months", [screen.duration_text(291), screen.duration_text(13), screen.duration_text(12), screen.duration_text(5)], ["24 years 3 months", "1 year 1 month", "1 year", "5 months"])
 
-def down_too_big() { screen.calculate("300,000", "300,000", "6.5", "30", "") }
+def down_too_big() { screen.calculate("300,000", "300,000", "6.5", "30", "", "", "") }
 t.check_throws("a down payment of the whole price is rejected", down_too_big, "down payment must be less than the home price")
-def zero_price() { screen.calculate("0", "", "6.5", "30", "") }
+def zero_price() { screen.calculate("0", "", "6.5", "30", "", "", "") }
 t.check_throws("a zero home price is rejected", zero_price, "home price must be more than 0")
-def no_term() { screen.calculate("300,000", "60,000", "6.5", "0", "") }
+def no_term() { screen.calculate("300,000", "60,000", "6.5", "0", "", "", "") }
 t.check_throws("a zero-year term is rejected", no_term, "loan term in years must be 1-50")
-def bad_rate() { screen.calculate("300,000", "60,000", "6.5%", "30", "") }
+def bad_rate() { screen.calculate("300,000", "60,000", "6.5%", "30", "", "", "") }
 t.check_throws("a typed % sign is rejected with the field name", bad_rate, "interest rate \"6.5%\" is not a number")
 
-def penny_mortgage() { screen.calculate("0.02", "0.01", "0", "1", "") }
+def penny_mortgage() { screen.calculate("0.02", "0.01", "0", "1", "", "", "") }
 t.check_throws("a payment that rounds to $0.00 is explained", penny_mortgage, "the monthly payment rounds to $0.00")
-def huge_home() { screen.calculate("1,000,000,000,001", "0", "7", "30", "") }
+def huge_home() { screen.calculate("1,000,000,000,001", "0", "7", "30", "", "", "") }
 t.check_throws("a home price above $1 trillion is rejected plainly", huge_home, "home price must be at most $1,000,000,000,000")
+
+let taxed = screen.calculate("400,000", "80,000", "6.5", "30", "", "4,800", "1,500")
+t.check("property tax and insurance: 1/12 of each added to the payment", [taxed.tax_month, taxed.insurance_month, taxed.total_month, taxed.payment, taxed.answer_payment, taxed.answer_breakdown.amount], [40000, 12500, 254762, 202262, {before: "Your monthly payment is ", amount: 254762, after: " with property tax and insurance."}, 202262])
+t.check("tax and insurance don't change the loan's interest or payoff", [taxed.total_interest, taxed.payoff_period], [r.total_interest, r.payoff_period])
+t.check("a twelfth rounds half-up to the cent: 1,000.06 a year is 83.34 a month", screen.calculate("400,000", "80,000", "6.5", "30", "", "1,000.06", "").tax_month, 8334)
+let bad_tax = {message: ""}
+try {
+    screen.calculate("400,000", "80,000", "6.5", "30", "", "-5", "")
+} catch problem {
+    bad_tax["message"] = str(problem)
+}
+t.check("a negative property tax is refused", "property tax" in bad_tax.message, true)
 
 t.finish()

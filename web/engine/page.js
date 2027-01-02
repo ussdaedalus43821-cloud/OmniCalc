@@ -23,7 +23,9 @@
   const button = form.querySelector("button[type=submit]");
   // In document order, which is the facade's order (web_render.render_form).
   const fields = Array.from(form.querySelectorAll("[data-order]"));
-  const engine = new OmniCalcEngine("engine/worker.js");
+  // Pages sit in folders (/mortgage/), so the engine is found from the
+  // site's root, which the page names on <html data-root>.
+  const engine = new OmniCalcEngine((document.documentElement.dataset.root || "") + "engine/worker.js");
 
   function showError(text) {
     errorBox.textContent = text;
@@ -64,6 +66,20 @@
     answerBox.classList.add("stale");
     result.classList.add("stale");
   });
+
+  // A project page (form data-live) works itself out again a moment after
+  // typing stops, so the picture and every linked answer follow the inputs.
+  let liveTimer = null;
+  let liveSubmit = false;
+  if (form.dataset.live === "true") {
+    form.addEventListener("input", () => {
+      clearTimeout(liveTimer);
+      liveTimer = setTimeout(() => {
+        liveSubmit = true;
+        form.requestSubmit();
+      }, 600);
+    });
+  }
 
   // While a self-check runs, the answer is shown dimmed and marked
   // "checking": it can't be selected, copied or printed (web/site.css), and
@@ -142,6 +158,9 @@
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    clearTimeout(liveTimer);
+    const scroll = !liveSubmit;
+    liveSubmit = false;
     button.disabled = true;
     showError("");
     status.textContent = "Calculating...";
@@ -158,7 +177,7 @@
         result.innerHTML = answer.html.details;
         answerBox.classList.remove("stale");
         result.classList.remove("stale");
-        if (!window.matchMedia("(min-width: 900px)").matches) {
+        if (scroll && !window.matchMedia("(min-width: 900px)").matches) {
           answerBox.scrollIntoView({ behavior: "smooth", block: "start" });
         }
         if (answer.check_pending) {

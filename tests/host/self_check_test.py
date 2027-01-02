@@ -29,7 +29,8 @@ def random_inputs(rng, screen):
     if screen == "mortgage":
         price = rng.randint(5000000, 200000000)
         return [money(rng, price, price), money(rng, 0, price // 2), str(rng.randint(0, 150000) / 10000),
-                str(rng.randint(1, 40)), rng.choice(["", "0", money(rng, 1, 50000)])]
+                str(rng.randint(1, 40)), rng.choice(["", "0", money(rng, 1, 50000)]),
+                rng.choice(["", "0", money(rng, 1, 2000000)]), rng.choice(["", money(rng, 1, 600000)])]
     if screen == "auto_loan":
         price = rng.randint(500000, 10000000)
         return [money(rng, price, price), rng.choice(["", money(rng, 0, price // 4)]), rng.choice(["", money(rng, 0, price // 4)]),
@@ -57,6 +58,15 @@ def random_inputs(rng, screen):
 
 
 class SelfCheckTest(unittest.TestCase):
+
+    def test_agreeing_on_an_error_is_no_checkmark(self):
+        typed = ["sqrt(-exp(-7000))", "rad", "", "m", "ft", app.load_units_table()]
+        result = app.calculate("math", *typed)
+        check = app.self_check("math", typed, result)
+        self.assertEqual(check["status"], "verified")
+        self.assertNotIn("all three agree", app.check_summary(check))
+        self.assertIn("no number is shown", app.check_summary(check))
+        self.assertNotIn("&#10003;", web_render.render_result("math", result, check, typed)["answer"])
     def test_random_everyday_inputs_all_verify(self):
         rng = random.Random(20270101)
         counts = {}
